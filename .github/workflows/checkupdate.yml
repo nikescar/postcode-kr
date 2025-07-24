@@ -1,0 +1,161 @@
+name: Check and Update Postcode Data
+
+on:
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch: # Allow manual triggering
+
+jobs:
+  check-update:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Install unar package
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y unar
+        
+    - name: Create work directory
+      run: mkdir -p ./work
+      
+    - name: Download html-table-csv-converter
+      run: |
+        wget -O ./work/html-table-csv-converter.tar.gz \
+          https://github.com/nikescar/html-table-csv-converter/releases/download/v0.0.2/html-table-csv-converter-x86_64-unknown-linux-musl.tar.gz
+        cd ./work
+        tar -xzf html-table-csv-converter.tar.gz
+        chmod +x html-csv-converter
+        
+    - name: Check for updates
+      run: |
+        ./work/html-csv-converter https://www.epost.go.kr/search/zipcode/areacdAddressDown.jsp > .lastcheck_new
+        
+    - name: Compare with previous check
+      id: check_changes
+      run: |
+        if [ -f .lastcheck ]; then
+          if cmp -s .lastcheck .lastcheck_new; then
+            echo "No changes detected"
+            echo "changed=false" >> $GITHUB_OUTPUT
+          else
+            echo "Changes detected"
+            echo "changed=true" >> $GITHUB_OUTPUT
+            mv .lastcheck_new .lastcheck
+          fi
+        else
+          echo "First run, creating baseline"
+          echo "changed=true" >> $GITHUB_OUTPUT
+          mv .lastcheck_new .lastcheck
+        fi
+        
+    - name: Setup Rust
+      if: steps.check_changes.outputs.changed == 'true'
+      uses: actions-rs/toolchain@v1
+      with:
+        toolchain: stable
+        profile: minimal
+        override: true
+        
+    - name: Build postcode crawler
+      if: steps.check_changes.outputs.changed == 'true'
+      run: cargo build --release --bin postcode_crawl
+      
+    - name: Create exports directory
+      if: steps.check_changes.outputs.changed == 'true'
+      run: mkdir -p ./exports
+      
+    - name: Run postcode crawler
+      if: steps.check_changes.outputs.changed == 'true'
+      run: |
+        RUST_LOG=info ./target/release/postcode_crawl --output-dir ./exports
+        
+    - name: Compress PostgreSQL dump
+      if: steps.check_changes.outputs.changed == 'true'
+      run: |
+        if [ -f ./exports/postcode_pg.sql ]; then
+          gzip -c ./exports/postcode_pg.sql > ./exports/postcode_pg.sql.gz
+        fi
+        
+    - name: Compress MySQL dump
+      if: steps.check_changes.outputs.changed == 'true'
+      run: |
+        if [ -f ./exports/postcode_mysql.sql ]; then
+          gzip -c ./exports/postcode_mysql.sql > ./exports/postcode_mysql.sql.gz
+        fi
+        
+    - name: Compress SQLite database
+      if: steps.check_changes.outputs.changed == 'true'
+      run: |
+        if [ -f ./exports/postcode.db ]; then
+          gzip -c ./exports/postcode.db > ./exports/postcode.db.gz
+        fi
+        
+    - name: Create Release
+      if: steps.check_changes.outputs.changed == 'true'
+      id: create_release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: data-${{ github.run_number }}
+        release_name: Korean Postcode Data - ${{ github.run_number }}
+        body: |
+          Updated Korean postcode data as of $(date +%Y-%m-%d)
+          
+          Files included:
+          - postcode_pg.sql.gz - PostgreSQL dump
+          - postcode_mysql.sql.gz - MySQL dump  
+          - postcode.db.gz - SQLite database
+        draft: false
+        prerelease: false
+        
+    - name: Upload PostgreSQL Release Asset
+      if: steps.check_changes.outputs.changed == 'true'
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./exports/postcode_pg.sql.gz
+        asset_name: postcode_pg.sql.gz
+        asset_content_type: application/gzip
+        
+    - name: Upload MySQL Release Asset
+      if: steps.check_changes.outputs.changed == 'true'
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./exports/postcode_mysql.sql.gz
+        asset_name: postcode_mysql.sql.gz
+        asset_content_type: application/gzip
+        
+    - name: Upload SQLite Release Asset
+      if: steps.check_changes.outputs.changed == 'true'
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./exports/postcode.db.gz
+        asset_name: postcode.db.gz
+        asset_content_type: application/gzip
+        
+    - name: Commit changes
+      if: steps.check_changes.outputs.changed == 'true'
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add .lastcheck
+        git commit -m "Update lastcheck file - $(date +%Y-%m-%d)" || exit 0
+        git push
+        
+    - name: Cleanup
+      if: always()
+      run: |
+        rm -rf ./work ./exports
