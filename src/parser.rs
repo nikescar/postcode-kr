@@ -210,43 +210,178 @@ impl PostcodeParser {
         let _old_postcode = fields[24].to_string();
         let _postcode_no = fields[25].to_string();
 
-        // Parse codes according to specification
-        self.parse_codes(&street_code, &district_code, &building_code, 
-                        &state, &state_en, &city, &city_en, 
-                        &district, &district_en)?;
-
-        // Store street info
-        self.data.streets.insert(street_code.clone(), StreetInfo {
-            street_code: street_code.clone(),
-            street,
-            street_en,
-            postcode: postcode.clone(),
-            district_code: district_code.clone(),
-        });
-
-        // Store address info
-        self.data.addresses.insert(district_code.clone(), AddressInfo {
-            district_code: district_code.clone(),
-            district_name,
-            ri_name,
-            admin_name,
-        });
-
-        // Store building info
-        let building_key = format!("{}{}", building_code, street_code);
-        self.data.buildings.entry(building_key).or_insert_with(Vec::new).push(BuildingInfo {
-            street_code,
-            building_main,
-            building_sub,
-            building_code,
-            building_name,
-            mountain,
-            ground_main,
-            district_order,
-            ground_sub,
-        });
+        // Process according to the detailed specification
+        self.process_postcode_line(
+            &postcode, &state, &state_en, &city, &city_en, 
+            &district, &district_en, &street_code, &street, &street_en,
+            &building_main, &building_sub, &building_code, &building_name,
+            &district_code, &district_name, &ri_name, &admin_name,
+            &mountain, &ground_main, &district_order, &ground_sub
+        )?;
 
         Ok(())
+    }
+
+    // Process the postcode line according to the detailed specification
+    fn process_postcode_line(&mut self, 
+        postcode: &str, state: &str, state_en: &str, city: &str, city_en: &str,
+        district: &str, district_en: &str, street_code: &str, street: &str, street_en: &str,
+        building_main: &str, building_sub: &str, building_code: &str, building_name: &str,
+        district_code: &str, district_name: &str, ri_name: &str, admin_name: &str,
+        mountain: &str, ground_main: &str, district_order: &str, ground_sub: &str) -> Result<()> {
+
+        // 1. Extract data from codes
+        let street_state_no = self.extract_state_no_from_street_code(street_code);
+        let street_city_no = self.extract_city_no_from_street_code(street_code);
+        
+        let district_state_no = self.extract_state_no_from_district_code(district_code);
+        let district_city_no = self.extract_city_no_from_district_code(district_code);
+        let district_no = self.extract_district_no_from_district_code(district_code);
+        
+        let building_state_no = self.extract_state_no_from_building_code(building_code);
+        let building_city_no = self.extract_city_no_from_building_code(building_code);
+        let building_district_no = self.extract_district_no_from_building_code(building_code);
+
+        // 2-5. Insert to pcode table (main state table)
+        if street_state_no > 0 {
+            self.insert_state(street_state_no, state, state_en);
+        }
+        if district_state_no > 0 {
+            self.insert_state(district_state_no, state, state_en);
+        }
+        if building_state_no > 0 {
+            self.insert_state(building_state_no, state, state_en);
+        }
+
+        // 6-11. Create and insert to state-level city tables (pcode_{state_no})
+        if street_state_no > 0 && street_city_no > 0 {
+            self.insert_city(street_state_no, street_city_no, city, city_en);
+        }
+        if district_state_no > 0 && district_city_no > 0 {
+            self.insert_city(district_state_no, district_city_no, city, city_en);
+        }
+        if building_state_no > 0 && building_city_no > 0 {
+            self.insert_city(building_state_no, building_city_no, city, city_en);
+        }
+
+        // 12-16. Create and insert to city-level district tables (pcode_{state_no}{city_no})
+        if district_state_no > 0 && district_city_no > 0 && district_no > 0 {
+            self.insert_district(district_state_no, district_city_no, district_no, district, district_en);
+        }
+        if building_state_no > 0 && building_city_no > 0 && building_district_no > 0 {
+            self.insert_district(building_state_no, building_city_no, building_district_no, district, district_en);
+        }
+
+        // 17-18. Create and insert to street tables (pcode_{state_no}{city_no}S)
+        if street_state_no > 0 && street_city_no > 0 {
+            self.data.streets.insert(street_code.to_string(), StreetInfo {
+                street_code: street_code.to_string(),
+                street: street.to_string(),
+                street_en: street_en.to_string(),
+                postcode: postcode.to_string(),
+                district_code: district_code.to_string(),
+            });
+        }
+
+        // 19-20. Create and insert to address tables (pcode_{state_no}{city_no}A)
+        if district_state_no > 0 && district_city_no > 0 {
+            self.data.addresses.insert(district_code.to_string(), AddressInfo {
+                district_code: district_code.to_string(),
+                district_name: district_name.to_string(),
+                ri_name: ri_name.to_string(),
+                admin_name: admin_name.to_string(),
+            });
+        }
+
+        // 21-22. Create and insert to building tables (pcode_{state_no}{city_no}{district_no})
+        if building_state_no > 0 && building_city_no > 0 && building_district_no > 0 {
+            let building_key = format!("{:02}{:03}{:02}", building_state_no, building_city_no, building_district_no);
+            self.data.buildings.entry(building_key).or_insert_with(Vec::new).push(BuildingInfo {
+                street_code: street_code.to_string(),
+                building_main: building_main.to_string(),
+                building_sub: building_sub.to_string(),
+                building_code: building_code.to_string(),
+                building_name: building_name.to_string(),
+                mountain: mountain.to_string(),
+                ground_main: ground_main.to_string(),
+                district_order: district_order.to_string(),
+                ground_sub: ground_sub.to_string(),
+            });
+        }
+
+        Ok(())
+    }
+
+    // Extract state number from street code (도로명코드)
+    fn extract_state_no_from_street_code(&self, street_code: &str) -> u8 {
+        if street_code.len() >= 2 {
+            street_code[0..2].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract city number from street code (도로명코드)
+    fn extract_city_no_from_street_code(&self, street_code: &str) -> u16 {
+        if street_code.len() >= 5 {
+            street_code[2..5].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract state number from district code (법정동코드)
+    fn extract_state_no_from_district_code(&self, district_code: &str) -> u8 {
+        if district_code.len() >= 2 {
+            district_code[0..2].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract city number from district code (법정동코드)
+    fn extract_city_no_from_district_code(&self, district_code: &str) -> u16 {
+        if district_code.len() >= 5 {
+            district_code[2..5].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract district number from district code (법정동코드)
+    fn extract_district_no_from_district_code(&self, district_code: &str) -> u8 {
+        if district_code.len() >= 7 {
+            district_code[5..7].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract state number from building code (건물관리번호)
+    fn extract_state_no_from_building_code(&self, building_code: &str) -> u8 {
+        if building_code.len() >= 2 {
+            building_code[0..2].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract city number from building code (건물관리번호)
+    fn extract_city_no_from_building_code(&self, building_code: &str) -> u16 {
+        if building_code.len() >= 5 {
+            building_code[2..5].parse().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    // Extract district number from building code (건물관리번호)
+    fn extract_district_no_from_building_code(&self, building_code: &str) -> u8 {
+        if building_code.len() >= 7 {
+            building_code[5..7].parse().unwrap_or(0)
+        } else {
+            0
+        }
     }
 
     fn parse_codes(&mut self, street_code: &str, district_code: &str, building_code: &str,
