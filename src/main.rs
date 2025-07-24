@@ -23,13 +23,23 @@ struct Cli {
     /// Force re-download even if ZIP file exists
     #[arg(short, long)]
     force_download: bool,
+    
+    /// Enable debug logging
+    #[arg(short, long)]
+    debug: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    env_logger::init();
-    
     let cli = Cli::parse();
+    
+    // Initialize logger with appropriate level
+    if cli.debug {
+        std::env::set_var("RUST_LOG", "debug");
+    } else if std::env::var("RUST_LOG").is_err() {
+        std::env::set_var("RUST_LOG", "info");
+    }
+    env_logger::init();
     
     info!("Starting Korean postcode crawler...");
     

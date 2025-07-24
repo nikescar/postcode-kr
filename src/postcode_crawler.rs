@@ -88,7 +88,7 @@ impl PostcodeCrawler {
         info!("Extracting with unar...");
         
         let output = Command::new("unar")
-            .args(&["-e", "euc-kr", "-o", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
+            .args(&["-o", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
             .output()
             .context("Failed to run unar command")?;
 

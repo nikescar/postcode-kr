@@ -1,6 +1,4 @@
 use anyhow::{Result, Context};
-use encoding_rs::EUC_KR;
-use encoding_rs_io::DecodeReaderBytesBuilder;
 use log::{info, warn};
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
@@ -80,24 +78,31 @@ impl PostcodeParser {
     }
 
     pub async fn parse_file(&mut self, file_path: &Path) -> Result<()> {
+        info!("Opening file: {}", file_path.display());
+        
         let file = std::fs::File::open(file_path)
             .context("Failed to open file")?;
 
-        let reader = DecodeReaderBytesBuilder::new()
-            .encoding(Some(EUC_KR))
-            .build(file);
-
-        let buf_reader = BufReader::new(reader);
+        let buf_reader = BufReader::new(file);
         let mut lines = buf_reader.lines();
 
         // Read and validate header
         if let Some(header_line) = lines.next() {
             let header = header_line.context("Failed to read header")?;
+            
+            // Debug: show raw bytes of the header
+            info!("Header length: {} characters", header.chars().count());
+            info!("Header bytes length: {} bytes", header.len());
+            
+            // Show first 50 characters safely
+            let header_preview: String = header.chars().take(50).collect();
+            info!("Header preview (first 50 chars): {}", header_preview);
+            
             if !self.validate_header(&header) {
-                return Err(anyhow::anyhow!("Invalid header format"));
+                return Err(anyhow::anyhow!("Invalid header format in file: {}", file_path.display()));
             }
         } else {
-            return Err(anyhow::anyhow!("File is empty"));
+            return Err(anyhow::anyhow!("File is empty: {}", file_path.display()));
         }
 
         // Process data lines
@@ -123,7 +128,51 @@ impl PostcodeParser {
 
     fn validate_header(&self, header: &str) -> bool {
         let expected_header = "우편번호|시도|시도영문|시군구|시군구영문|읍면|읍면영문|도로명코드|도로명|도로명영문|지하여부|건물번호본번|건물번호부번|건물관리번호|다량배달처명|시군구용건물명|법정동코드|법정동명|리명|행정동명|산여부|지번본번|읍면동일련번호|지번부번|구우편번호|우편번호일련번호";
-        header.trim() == expected_header.trim()
+        
+        // Remove BOM and trim whitespace
+        let header_cleaned = header
+            .trim_start_matches('\u{FEFF}') // Remove UTF-8 BOM
+            .trim_start_matches('\u{FFFE}') // Remove UTF-16 BOM
+            .trim();
+        let expected_trimmed = expected_header.trim();
+        
+        info!("Validating header...");
+        info!("Expected header length: {}", expected_trimmed.len());
+        info!("Actual header length: {}", header_cleaned.len());
+        info!("Raw header bytes: {:?}", header.as_bytes().iter().take(20).collect::<Vec<_>>());
+        info!("Expected header: {}", expected_trimmed);
+        info!("Actual header (cleaned): {}", header_cleaned);
+        
+        if header_cleaned != expected_trimmed {
+            warn!("Header mismatch!");
+            
+            // Split by pipe and compare field by field
+            let expected_fields: Vec<&str> = expected_trimmed.split('|').collect();
+            let actual_fields: Vec<&str> = header_cleaned.split('|').collect();
+            
+            info!("Expected fields count: {}", expected_fields.len());
+            info!("Actual fields count: {}", actual_fields.len());
+            
+            for (i, (expected, actual)) in expected_fields.iter().zip(actual_fields.iter()).enumerate() {
+                if expected != actual {
+                    warn!("Field {} mismatch: expected '{}', got '{}'", i, expected, actual);
+                }
+            }
+            
+            if expected_fields.len() != actual_fields.len() {
+                warn!("Field count mismatch! Expected {}, got {}", expected_fields.len(), actual_fields.len());
+                if actual_fields.len() > expected_fields.len() {
+                    for (i, extra_field) in actual_fields[expected_fields.len()..].iter().enumerate() {
+                        warn!("Extra field {}: '{}'", expected_fields.len() + i, extra_field);
+                    }
+                }
+            }
+            
+            return false;
+        }
+        
+        info!("Header validation passed!");
+        true
     }
 
     fn parse_line(&mut self, line: &str) -> Result<()> {
