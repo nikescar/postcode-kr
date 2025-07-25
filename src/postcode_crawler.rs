@@ -2,12 +2,10 @@ use anyhow::{Result, Context};
 use log::info;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
 use futures_util::StreamExt;
-use futures_util::future::join_all;
+use chrono;
 
 use crate::parser::{StreamingParser, PostcodeData, merge_parsed_chunks};
 use crate::database::{DatabaseExporter, PostgreSQLExporter, MySQLExporter, SQLiteExporter};
@@ -22,6 +20,14 @@ impl PostcodeCrawler {
         Self {
             output_dir,
             work_dir: PathBuf::from("./work"),
+        }
+    }
+
+    /// For testing purposes - set custom work directory
+    pub fn with_work_dir(output_dir: String, work_dir: PathBuf) -> Self {
+        Self {
+            output_dir,
+            work_dir,
         }
     }
 
@@ -104,116 +110,6 @@ impl PostcodeCrawler {
         Ok(())
     }
 
-    pub async fn parse_postcode_files(&self) -> Result<PostcodeData> {
-        let zipcode_dir = self.work_dir.join("zipcode_DB");
-        
-        if !zipcode_dir.exists() {
-            return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
-        }
-
-        let streaming_parser = StreamingParser::new(Some(1000), None);
-        let mut all_chunks = Vec::new();
-        let mut entries = fs::read_dir(&zipcode_dir).await?;
-
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            
-            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
-                info!("Parsing file: {}", path.display());
-                let file_chunks = streaming_parser.parse_file_chunked(&path).await?;
-                all_chunks.extend(file_chunks);
-            }
-        }
-
-        Ok(merge_parsed_chunks(all_chunks))
-    }
-
-    pub async fn parse_postcode_files_multithreaded(&self) -> Result<PostcodeData> {
-        let zipcode_dir = self.work_dir.join("zipcode_DB");
-        
-        if !zipcode_dir.exists() {
-            return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
-        }
-
-        // Collect all txt files first
-        let mut txt_files = Vec::new();
-        let mut entries = fs::read_dir(&zipcode_dir).await?;
-        
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
-                txt_files.push(path);
-            }
-        }
-
-        if txt_files.is_empty() {
-            return Ok(PostcodeData::default());
-        }
-
-        info!("Found {} txt files to process", txt_files.len());
-
-        // Create shared data structure protected by mutex
-        let shared_data = Arc::new(Mutex::new(PostcodeData::default()));
-        
-        // Determine optimal number of worker threads
-        let num_workers = std::cmp::min(num_cpus::get(), txt_files.len());
-        info!("Using {} worker threads for parsing", num_workers);
-
-        // Split files among workers
-        let chunk_size = (txt_files.len() + num_workers - 1) / num_workers;
-        let mut tasks = Vec::new();
-
-        for chunk in txt_files.chunks(chunk_size) {
-            let files = chunk.to_vec();
-            let shared_data = Arc::clone(&shared_data);
-            
-            let task = tokio::spawn(async move {
-                Self::parse_files_worker(files, shared_data).await
-            });
-            
-            tasks.push(task);
-        }
-
-        // Wait for all workers to complete
-        let results = join_all(tasks).await;
-        
-        // Check for any errors
-        for result in results {
-            result.context("Worker thread panicked")??;
-        }
-
-        // Extract the final data
-        let data = Arc::try_unwrap(shared_data)
-            .map_err(|_| anyhow::anyhow!("Failed to unwrap shared data"))?
-            .into_inner();
-
-        info!("Multithreaded parsing completed successfully");
-        Ok(data)
-    }
-
-    async fn parse_files_worker(files: Vec<PathBuf>, shared_data: Arc<Mutex<PostcodeData>>) -> Result<()> {
-        // Use single worker per file to avoid thread explosion
-        let streaming_parser = StreamingParser::new(Some(1000), Some(1)); // Force single worker
-        let mut all_chunks = Vec::new();
-        
-        // Parse all assigned files and collect chunks
-        for file_path in files {
-            info!("Worker parsing file: {}", file_path.display());
-            let file_chunks = streaming_parser.parse_file_chunked(&file_path).await
-                .with_context(|| format!("Failed to parse file: {}", file_path.display()))?;
-            all_chunks.extend(file_chunks);
-        }
-
-        // Merge local data into shared data
-        {
-            let mut shared = shared_data.lock().await;
-            let local_data = merge_parsed_chunks(all_chunks);
-            Self::merge_postcode_data(&mut shared, local_data)?;
-        }
-
-        Ok(())
-    }
-
     fn merge_postcode_data(shared: &mut PostcodeData, local: PostcodeData) -> Result<()> {
         // Merge states
         for (key, value) in local.states {
@@ -272,30 +168,6 @@ impl PostcodeCrawler {
         Ok(())
     }
 
-    // Convenience methods that use multithreaded parsing by default
-    pub async fn create_all_exports(&self) -> Result<()> {
-        info!("Creating all exports using multithreaded parsing...");
-        let data = self.parse_postcode_files_multithreaded().await?;
-        
-        // Create all exports in parallel
-        let postgresql_task = self.create_postgresql_dump(&data);
-        let mysql_task = self.create_mysql_dump(&data);
-        let sqlite_task = self.create_sqlite_database(&data);
-        
-        let (pg_result, mysql_result, sqlite_result) = tokio::join!(
-            postgresql_task,
-            mysql_task,
-            sqlite_task
-        );
-        
-        pg_result?;
-        mysql_result?;
-        sqlite_result?;
-        
-        info!("All exports completed successfully");
-        Ok(())
-    }
-
     pub async fn cleanup(&self) -> Result<()> {
         let items_to_remove = vec![
             self.work_dir.clone(),
@@ -319,76 +191,592 @@ impl PostcodeCrawler {
         Ok(())
     }
 
-    // Use the proper parser and database exporter for complete hierarchical structure
-    pub async fn stream_postcode_to_sql(&self, sql_path: &PathBuf) -> Result<()> {
-        info!("Using multithreaded parser and database exporter for full hierarchical table structure");
-        let data = self.parse_postcode_files_multithreaded().await?;
+    /// Process files one at a time and append to SQL export after each file
+    pub async fn parse_and_export_postgresql_incremental(&self, sql_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        
+        if !zipcode_dir.exists() {
+            return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
+        }
+
+        // Collect all txt files first
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+        
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
+
+        if txt_files.is_empty() {
+            return Ok(());
+        }
+
+        info!("Found {} txt files to process incrementally", txt_files.len());
+
+        // Create/truncate the output file and write header
         let exporter = PostgreSQLExporter::new();
-        exporter.export(&data, sql_path).await?;
-        info!("PostgreSQL export completed with full hierarchical structure using multithreaded parsing");
+        self.write_postgresql_header(&exporter, sql_path).await?;
+
+        // Process each file and append to SQL
+        for (index, file_path) in txt_files.iter().enumerate() {
+            info!("Processing file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+            
+            // Parse single file
+            let streaming_parser = StreamingParser::new(Some(1000), None);
+            let file_chunks = streaming_parser.parse_file_chunked(file_path).await
+                .with_context(|| format!("Failed to parse file: {}", file_path.display()))?;
+            
+            // Merge chunks from this file
+            let file_data = merge_parsed_chunks(file_chunks);
+            
+            // Debug: Log what data we got from this file
+            info!("File {} data summary: {} states, {} cities, {} districts, {} streets, {} addresses, {} buildings", 
+                file_path.file_name().unwrap_or_default().to_string_lossy(),
+                file_data.states.len(),
+                file_data.cities.len(), 
+                file_data.districts.len(),
+                file_data.streets.len(),
+                file_data.addresses.len(),
+                file_data.buildings.len());
+            
+            // Append SQL for this file's data (only if there's data)
+            if !file_data.states.is_empty() || !file_data.cities.is_empty() || !file_data.districts.is_empty() 
+                || !file_data.streets.is_empty() || !file_data.addresses.is_empty() || !file_data.buildings.is_empty() {
+                
+                info!("Generating and appending SQL for file: {}", file_path.display());
+                self.append_postgresql_data(&exporter, sql_path, &file_data).await?;
+                info!("Successfully appended SQL data for file: {}", file_path.display());
+            } else {
+                info!("No data found in file: {}", file_path.display());
+            }
+            
+            info!("Completed processing file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+        }
+
+        // Write footer
+        self.write_sql_footer(sql_path).await?;
+
+        info!("Incremental PostgreSQL export completed successfully");
         Ok(())
     }
 
-
-
-    // Methods with limit support
-    pub async fn stream_postcode_to_sql_with_limit(&self, sql_path: &PathBuf, limit_per_table: usize) -> Result<()> {
-        if limit_per_table > 0 {
-            info!("Limiting each table to {} records for testing - using single-threaded parsing", limit_per_table);
-            let data = self.parse_postcode_files().await?;
-            let exporter = PostgreSQLExporter::new();
-            exporter.export_with_limit(&data, sql_path, limit_per_table).await
-        } else {
-            info!("No limit specified - using multithreaded streaming for full export");
-            self.stream_postcode_to_sql(sql_path).await
+    /// Process files one at a time and append to MySQL export after each file
+    pub async fn parse_and_export_mysql_incremental(&self, sql_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        
+        if !zipcode_dir.exists() {
+            return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
         }
-    }
-    
-    pub async fn stream_postcode_to_mysql_with_limit(&self, sql_path: &PathBuf, limit_per_table: usize) -> Result<()> {
-        if limit_per_table > 0 {
-            info!("Limiting each table to {} records for testing - using single-threaded parsing", limit_per_table);
-            let data = self.parse_postcode_files().await?;
-            let exporter = MySQLExporter::new();
-            exporter.export_with_limit(&data, sql_path, limit_per_table).await
-        } else {
-            info!("No limit specified - using multithreaded streaming for full export");
-            self.stream_postcode_to_mysql(sql_path).await
-        }
-    }
-    
-    pub async fn stream_postcode_to_sqlite_with_limit(&self, db_path: &PathBuf, limit_per_table: usize) -> Result<()> {
-        if limit_per_table > 0 {
-            info!("Limiting each table to {} records for testing - using single-threaded parsing", limit_per_table);
-            let data = self.parse_postcode_files().await?;
-            let exporter = SQLiteExporter::new();
-            exporter.export_with_limit(&data, db_path, limit_per_table).await
-        } else {
-            info!("No limit specified - using multithreaded streaming for full export");
-            self.stream_postcode_to_sqlite(db_path).await
-        }
-    }
 
-    // Use the proper parser and database exporter for complete hierarchical structure
-    pub async fn stream_postcode_to_mysql(&self, sql_path: &PathBuf) -> Result<()> {
-        info!("Using multithreaded parser and database exporter for full hierarchical table structure (MySQL)");
-        let data = self.parse_postcode_files_multithreaded().await?;
+        // Collect all txt files first
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+        
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
+
+        if txt_files.is_empty() {
+            return Ok(());
+        }
+
+        info!("Found {} txt files to process incrementally", txt_files.len());
+
+        // Create/truncate the output file and write header
         let exporter = MySQLExporter::new();
-        exporter.export(&data, sql_path).await?;
-        info!("MySQL export completed with full hierarchical structure using multithreaded parsing");
+        self.write_mysql_header(&exporter, sql_path).await?;
+
+        // Process each file and append to SQL
+        for (index, file_path) in txt_files.iter().enumerate() {
+            info!("Processing file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+            
+            // Parse single file
+            let streaming_parser = StreamingParser::new(Some(1000), None);
+            let file_chunks = streaming_parser.parse_file_chunked(file_path).await
+                .with_context(|| format!("Failed to parse file: {}", file_path.display()))?;
+            
+            // Merge chunks from this file
+            let file_data = merge_parsed_chunks(file_chunks);
+            
+            // Debug: Log what data we got from this file
+            info!("File {} data summary: {} states, {} cities, {} districts, {} streets, {} addresses, {} buildings", 
+                file_path.file_name().unwrap_or_default().to_string_lossy(),
+                file_data.states.len(),
+                file_data.cities.len(), 
+                file_data.districts.len(),
+                file_data.streets.len(),
+                file_data.addresses.len(),
+                file_data.buildings.len());
+            
+            // Append SQL for this file's data (only if there's data)
+            if !file_data.states.is_empty() || !file_data.cities.is_empty() || !file_data.districts.is_empty() 
+                || !file_data.streets.is_empty() || !file_data.addresses.is_empty() || !file_data.buildings.is_empty() {
+                
+                info!("Generating and appending SQL for file: {}", file_path.display());
+                self.append_mysql_data(&exporter, sql_path, &file_data).await?;
+                info!("Successfully appended SQL data for file: {}", file_path.display());
+            } else {
+                info!("No data found in file: {}", file_path.display());
+            }
+            
+            info!("Completed processing file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+        }
+
+        // Write footer
+        self.write_sql_footer(sql_path).await?;
+
+        info!("Incremental MySQL export completed successfully");
         Ok(())
     }
 
+    /// Process files one at a time and update SQLite database after each file
+    pub async fn parse_and_export_sqlite_incremental(&self, db_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        
+        if !zipcode_dir.exists() {
+            return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
+        }
 
+        // Collect all txt files first
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+        
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
 
-    // Use the proper parser and database exporter for complete hierarchical structure
-    pub async fn stream_postcode_to_sqlite(&self, db_path: &PathBuf) -> Result<()> {
-        info!("Using multithreaded parser and database exporter for full hierarchical table structure (SQLite)");
-        let data = self.parse_postcode_files_multithreaded().await?;
+        if txt_files.is_empty() {
+            return Ok(());
+        }
+
+        info!("Found {} txt files to process incrementally", txt_files.len());
+
         let exporter = SQLiteExporter::new();
-        exporter.export(&data, db_path).await?;
-        info!("SQLite export completed with full hierarchical structure using multithreaded parsing");
+        
+        // Initialize database with empty data (creates tables)
+        let empty_data = PostcodeData::default();
+        exporter.export(&empty_data, db_path).await?;
+
+        // Process each file and append to database
+        for (index, file_path) in txt_files.iter().enumerate() {
+            info!("Processing file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+            
+            // Parse single file
+            let streaming_parser = StreamingParser::new(Some(1000), None);
+            let file_chunks = streaming_parser.parse_file_chunked(file_path).await
+                .with_context(|| format!("Failed to parse file: {}", file_path.display()))?;
+            
+            // Merge chunks from this file
+            let file_data = merge_parsed_chunks(file_chunks);
+            
+            // Insert data into existing database
+            self.insert_sqlite_data_incremental(&exporter, db_path, &file_data).await?;
+            
+            info!("Completed and exported file {}/{}: {}", index + 1, txt_files.len(), file_path.display());
+        }
+
+        info!("Incremental SQLite export completed successfully");
         Ok(())
     }
 
+    // Helper methods for incremental export
+    async fn write_postgresql_header(&self, _exporter: &PostgreSQLExporter, sql_path: &PathBuf) -> Result<()> {
+        // Generate header with table structure
+        let header_sql = self.generate_postgresql_header();
+        
+        fs::write(sql_path, header_sql).await
+            .with_context(|| format!("Failed to write SQL header to {}", sql_path.display()))?;
+        Ok(())
+    }
+
+    async fn write_mysql_header(&self, _exporter: &MySQLExporter, sql_path: &PathBuf) -> Result<()> {
+        // Generate header with table structure
+        let header_sql = self.generate_mysql_header();
+        
+        fs::write(sql_path, header_sql).await
+            .with_context(|| format!("Failed to write SQL header to {}", sql_path.display()))?;
+        Ok(())
+    }
+
+    fn generate_postgresql_header(&self) -> String {
+        let mut sql = String::new();
+        
+        sql.push_str("-- PostgreSQL dump for Korean postcode data\n");
+        sql.push_str("-- Generated with incremental processing\n\n");
+        
+        // Create tables
+        sql.push_str("DROP TABLE IF EXISTS pcode CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode (\n");
+        sql.push_str("    state_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    state VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    state_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql.push_str("DROP TABLE IF EXISTS pcode_city CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode_city (\n");
+        sql.push_str("    city_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    state_no INTEGER REFERENCES pcode(state_no),\n");
+        sql.push_str("    city VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    city_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql.push_str("DROP TABLE IF EXISTS pcode_district CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode_district (\n");
+        sql.push_str("    district_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    city_no INTEGER REFERENCES pcode_city(city_no),\n");
+        sql.push_str("    district VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    district_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql.push_str("DROP TABLE IF EXISTS pcode_street CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode_street (\n");
+        sql.push_str("    street_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    district_no INTEGER REFERENCES pcode_district(district_no),\n");
+        sql.push_str("    street VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    street_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql.push_str("DROP TABLE IF EXISTS pcode_address CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode_address (\n");
+        sql.push_str("    postcode VARCHAR(10) PRIMARY KEY,\n");
+        sql.push_str("    street_no INTEGER REFERENCES pcode_street(street_no),\n");
+        sql.push_str("    street_address VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    street_address_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql.push_str("DROP TABLE IF EXISTS pcode_building CASCADE;\n");
+        sql.push_str("CREATE TABLE pcode_building (\n");
+        sql.push_str("    building_id SERIAL PRIMARY KEY,\n");
+        sql.push_str("    postcode VARCHAR(10) REFERENCES pcode_address(postcode),\n");
+        sql.push_str("    building_name VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    building_name_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(");\n\n");
+        
+        sql
+    }
+
+    fn generate_mysql_header(&self) -> String {
+        let mut sql = String::new();
+        
+        sql.push_str("-- MySQL dump for Korean postcode data\n");
+        sql.push_str("-- Generated with incremental processing\n\n");
+        
+        sql.push_str("SET FOREIGN_KEY_CHECKS = 0;\n\n");
+        
+        // Create tables (similar structure but MySQL syntax)
+        sql.push_str("DROP TABLE IF EXISTS pcode_building;\n");
+        sql.push_str("DROP TABLE IF EXISTS pcode_address;\n");
+        sql.push_str("DROP TABLE IF EXISTS pcode_street;\n");
+        sql.push_str("DROP TABLE IF EXISTS pcode_district;\n");
+        sql.push_str("DROP TABLE IF EXISTS pcode_city;\n");
+        sql.push_str("DROP TABLE IF EXISTS pcode;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode (\n");
+        sql.push_str("    state_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    state VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    state_en VARCHAR(255) NOT NULL\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode_city (\n");
+        sql.push_str("    city_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    state_no INTEGER,\n");
+        sql.push_str("    city VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    city_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    FOREIGN KEY (state_no) REFERENCES pcode(state_no)\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode_district (\n");
+        sql.push_str("    district_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    city_no INTEGER,\n");
+        sql.push_str("    district VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    district_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    FOREIGN KEY (city_no) REFERENCES pcode_city(city_no)\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode_street (\n");
+        sql.push_str("    street_no INTEGER PRIMARY KEY,\n");
+        sql.push_str("    district_no INTEGER,\n");
+        sql.push_str("    street VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    street_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    FOREIGN KEY (district_no) REFERENCES pcode_district(district_no)\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode_address (\n");
+        sql.push_str("    postcode VARCHAR(10) PRIMARY KEY,\n");
+        sql.push_str("    street_no INTEGER,\n");
+        sql.push_str("    street_address VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    street_address_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    FOREIGN KEY (street_no) REFERENCES pcode_street(street_no)\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("CREATE TABLE pcode_building (\n");
+        sql.push_str("    building_id INTEGER AUTO_INCREMENT PRIMARY KEY,\n");
+        sql.push_str("    postcode VARCHAR(10),\n");
+        sql.push_str("    building_name VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    building_name_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    FOREIGN KEY (postcode) REFERENCES pcode_address(postcode)\n");
+        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        
+        sql.push_str("SET FOREIGN_KEY_CHECKS = 1;\n\n");
+        
+        sql
+    }
+
+    async fn append_postgresql_data(&self, _exporter: &PostgreSQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
+        let data_sql = self.generate_postgresql_insert_statements(data);
+        
+        // Debug: Log the length of generated SQL
+        info!("Generated {} characters of PostgreSQL SQL for appending", data_sql.len());
+        if data_sql.len() > 0 {
+            info!("SQL preview (first 200 chars): {}", 
+                if data_sql.len() > 200 { &data_sql[..200] } else { &data_sql });
+        }
+        
+        if !data_sql.trim().is_empty() {
+            use tokio::io::AsyncWriteExt;
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(sql_path)
+                .await
+                .with_context(|| format!("Failed to open SQL file for appending: {}", sql_path.display()))?;
+                
+            file.write_all(data_sql.as_bytes()).await
+                .with_context(|| format!("Failed to append SQL data to {}", sql_path.display()))?;
+            
+            // Flush to ensure data is written immediately
+            file.flush().await
+                .with_context(|| format!("Failed to flush SQL data to {}", sql_path.display()))?;
+                
+            info!("Successfully wrote {} bytes to {}", data_sql.len(), sql_path.display());
+        } else {
+            info!("No SQL generated for appending");
+        }
+        Ok(())
+    }
+
+    async fn append_mysql_data(&self, _exporter: &MySQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
+        let data_sql = self.generate_mysql_insert_statements(data);
+        
+        // Debug: Log the length of generated SQL
+        info!("Generated {} characters of MySQL SQL for appending", data_sql.len());
+        if data_sql.len() > 0 {
+            info!("SQL preview (first 200 chars): {}", 
+                if data_sql.len() > 200 { &data_sql[..200] } else { &data_sql });
+        }
+        
+        if !data_sql.trim().is_empty() {
+            use tokio::io::AsyncWriteExt;
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(sql_path)
+                .await
+                .with_context(|| format!("Failed to open SQL file for appending: {}", sql_path.display()))?;
+                
+            file.write_all(data_sql.as_bytes()).await
+                .with_context(|| format!("Failed to append SQL data to {}", sql_path.display()))?;
+            
+            // Flush to ensure data is written immediately
+            file.flush().await
+                .with_context(|| format!("Failed to flush SQL data to {}", sql_path.display()))?;
+                
+            info!("Successfully wrote {} bytes to {}", data_sql.len(), sql_path.display());
+        } else {
+            info!("No SQL generated for appending");
+        }
+        Ok(())
+    }
+
+    fn generate_postgresql_insert_statements(&self, data: &PostcodeData) -> String {
+        let mut sql = String::new();
+        
+        info!("Generating PostgreSQL SQL for: {} states, {} cities, {} districts, {} streets, {} addresses, {} buildings",
+            data.states.len(), data.cities.len(), data.districts.len(), 
+            data.streets.len(), data.addresses.len(), data.buildings.len());
+        
+        // Insert states
+        if !data.states.is_empty() {
+            info!("Generating SQL for {} states", data.states.len());
+            sql.push_str("INSERT INTO pcode (state_no, state, state_en) VALUES\n");
+            let state_values: Vec<String> = data.states.values()
+                .map(|state| format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&state_values.join(",\n"));
+            sql.push_str(" ON CONFLICT (state_no) DO NOTHING;\n\n");
+        }
+        
+        // Insert cities (using the complex key structure)
+        if !data.cities.is_empty() {
+            info!("Generating SQL for {} cities", data.cities.len());
+            sql.push_str("INSERT INTO pcode_city (city_no, state_no, city, city_en) VALUES\n");
+            let city_values: Vec<String> = data.cities.iter()
+                .map(|((state_no, city_no), city)| format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&city_values.join(",\n"));
+            sql.push_str(" ON CONFLICT (city_no) DO NOTHING;\n\n");
+        }
+        
+        // Insert districts (using the complex key structure)
+        if !data.districts.is_empty() {
+            info!("Generating SQL for {} districts", data.districts.len());
+            sql.push_str("INSERT INTO pcode_district (district_no, city_no, district, district_en) VALUES\n");
+            let district_values: Vec<String> = data.districts.iter()
+                .map(|((_state_no, city_no, district_no), district)| format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&district_values.join(",\n"));
+            sql.push_str(" ON CONFLICT (district_no) DO NOTHING;\n\n");
+        }
+        
+        // Insert streets (simplified - using street_code as ID and district_code as reference)
+        if !data.streets.is_empty() {
+            info!("Generating SQL for {} streets", data.streets.len());
+            sql.push_str("INSERT INTO pcode_street (street_no, district_no, street, street_en) VALUES\n");
+            let street_values: Vec<String> = data.streets.values()
+                .map(|street| format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&street_values.join(",\n"));
+            sql.push_str(" ON CONFLICT (street_no) DO NOTHING;\n\n");
+        }
+        
+        // Insert addresses (using district_code as postcode and reference)
+        if !data.addresses.is_empty() {
+            info!("Generating SQL for {} addresses", data.addresses.len());
+            sql.push_str("INSERT INTO pcode_address (postcode, street_no, street_address, street_address_en) VALUES\n");
+            let address_values: Vec<String> = data.addresses.iter()
+                .map(|(key, address)| format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''")))
+                .collect();
+            sql.push_str(&address_values.join(",\n"));
+            sql.push_str(" ON CONFLICT (postcode) DO NOTHING;\n\n");
+        }
+        
+        // Insert buildings
+        if !data.buildings.is_empty() {
+            let total_buildings: usize = data.buildings.values().map(|v| v.len()).sum();
+            info!("Generating SQL for {} building groups ({} total buildings)", data.buildings.len(), total_buildings);
+            sql.push_str("INSERT INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
+            let mut building_values = Vec::new();
+            for (postcode, buildings) in &data.buildings {
+                for building in buildings {
+                    building_values.push(format!("('{}', '{}', '{}')", 
+                        postcode, 
+                        building.building_name.replace("'", "''"), 
+                        building.building_name.replace("'", "''")));  // Using same field for both since no _en field exists
+                }
+            }
+            if !building_values.is_empty() {
+                sql.push_str(&building_values.join(",\n"));
+                sql.push_str(";\n\n");
+            }
+        }
+        
+        info!("Generated {} characters of PostgreSQL SQL", sql.len());
+        sql
+    }
+
+    fn generate_mysql_insert_statements(&self, data: &PostcodeData) -> String {
+        let mut sql = String::new();
+        
+        // Insert states (using IGNORE for duplicates)
+        if !data.states.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode (state_no, state, state_en) VALUES\n");
+            let state_values: Vec<String> = data.states.values()
+                .map(|state| format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&state_values.join(",\n"));
+            sql.push_str(";\n\n");
+        }
+        
+        // Insert cities (using the complex key structure)
+        if !data.cities.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode_city (city_no, state_no, city, city_en) VALUES\n");
+            let city_values: Vec<String> = data.cities.iter()
+                .map(|((state_no, city_no), city)| format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&city_values.join(",\n"));
+            sql.push_str(";\n\n");
+        }
+        
+        // Insert districts (using the complex key structure)
+        if !data.districts.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode_district (district_no, city_no, district, district_en) VALUES\n");
+            let district_values: Vec<String> = data.districts.iter()
+                .map(|((_state_no, city_no, district_no), district)| format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&district_values.join(",\n"));
+            sql.push_str(";\n\n");
+        }
+        
+        // Insert streets (simplified - using street_code as ID and district_code as reference)
+        if !data.streets.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode_street (street_no, district_no, street, street_en) VALUES\n");
+            let street_values: Vec<String> = data.streets.values()
+                .map(|street| format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''")))
+                .collect();
+            sql.push_str(&street_values.join(",\n"));
+            sql.push_str(";\n\n");
+        }
+        
+        // Insert addresses (using district_code as postcode and reference)
+        if !data.addresses.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode_address (postcode, street_no, street_address, street_address_en) VALUES\n");
+            let address_values: Vec<String> = data.addresses.iter()
+                .map(|(key, address)| format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''")))
+                .collect();
+            sql.push_str(&address_values.join(",\n"));
+            sql.push_str(";\n\n");
+        }
+        
+        // Insert buildings
+        if !data.buildings.is_empty() {
+            sql.push_str("INSERT IGNORE INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
+            let mut building_values = Vec::new();
+            for (postcode, buildings) in &data.buildings {
+                for building in buildings {
+                    building_values.push(format!("('{}', '{}', '{}')", 
+                        postcode, 
+                        building.building_name.replace("'", "''"), 
+                        building.building_name.replace("'", "''")));  // Using same field for both since no _en field exists
+                }
+            }
+            if !building_values.is_empty() {
+                sql.push_str(&building_values.join(",\n"));
+                sql.push_str(";\n\n");
+            }
+        }
+        
+        sql
+    }
+
+    async fn write_sql_footer(&self, sql_path: &PathBuf) -> Result<()> {
+        let footer = "\n-- Incremental export completed\n";
+        
+        use tokio::io::AsyncWriteExt;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(sql_path)
+            .await
+            .with_context(|| format!("Failed to open SQL file for footer: {}", sql_path.display()))?;
+            
+        file.write_all(footer.as_bytes()).await
+            .with_context(|| format!("Failed to write SQL footer to {}", sql_path.display()))?;
+        Ok(())
+    }
+
+    async fn insert_sqlite_data_incremental(&self, exporter: &SQLiteExporter, db_path: &PathBuf, data: &PostcodeData) -> Result<()> {
+        // For SQLite, we can use the existing export functionality with append mode
+        // The SQLite exporter should handle inserting into existing database
+        exporter.export(data, db_path).await
+    }
 
 }

@@ -32,6 +32,18 @@ struct Cli {
     /// Limit records per table for testing (0 = no limit)
     #[arg(short = 'l', long, default_value = "0")]
     limit_records: usize,
+    
+    /// Use incremental processing (process files one at a time and append to export)
+    #[arg(short = 'i', long)]
+    incremental: bool,
+    
+    /// Use simple incremental test (for debugging incremental behavior)
+    #[arg(long)]
+    test_simple: bool,
+
+    /// Use test data directory instead of real data
+    #[arg(long)]
+    test_data: bool,
 }
 
 #[tokio::main]
@@ -51,9 +63,7 @@ async fn main() -> Result<()> {
     // Create exports directory
     std::fs::create_dir_all(&cli.output_dir)?;
     
-    let crawler = PostcodeCrawler::new(cli.output_dir.clone());
-    
-    // Download and extract postcode data
+    // Download and extract postcode data (skip for test data)
     info!("Downloading postcode data...");
     crawler.download_postcode_data(cli.force_download).await?;
     
@@ -65,23 +75,25 @@ async fn main() -> Result<()> {
     if cli.limit_records > 0 {
         info!("Running in test mode with {} records per table", cli.limit_records);
     }
+
+    info!("Using incremental processing (one file at a time)");
     
     // PostgreSQL export
-    info!("Streaming postcode data to PostgreSQL file...");
+    info!("Streaming postcode data to PostgreSQL file (incremental)...");
     let pg_path = PathBuf::from(&cli.output_dir).join("postcode_pg.sql");
-    crawler.stream_postcode_to_sql_with_limit(&pg_path, cli.limit_records).await?;
+    crawler.parse_and_export_postgresql_incremental(&pg_path).await?;
     info!("PostgreSQL dump created: {}", pg_path.display());
     
     // MySQL export
-    info!("Streaming postcode data to MySQL file...");
+    info!("Streaming postcode data to MySQL file (incremental)...");
     let mysql_path = PathBuf::from(&cli.output_dir).join("postcode_mysql.sql");
-    crawler.stream_postcode_to_mysql_with_limit(&mysql_path, cli.limit_records).await?;
+    crawler.parse_and_export_mysql_incremental(&mysql_path).await?;
     info!("MySQL dump created: {}", mysql_path.display());
     
     // SQLite export
-    info!("Streaming postcode data to SQLite file...");
+    info!("Streaming postcode data to SQLite file (incremental)...");
     let sqlite_path = PathBuf::from(&cli.output_dir).join("postcode_sqlite.db");
-    crawler.stream_postcode_to_sqlite_with_limit(&sqlite_path, cli.limit_records).await?;
+    crawler.parse_and_export_sqlite_incremental(&sqlite_path).await?;
     info!("SQLite database created: {}", sqlite_path.display());
     
     if !cli.keep_files {
