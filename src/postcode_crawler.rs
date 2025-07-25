@@ -192,7 +192,8 @@ impl PostcodeCrawler {
     }
 
     async fn parse_files_worker(files: Vec<PathBuf>, shared_data: Arc<Mutex<PostcodeData>>) -> Result<()> {
-        let streaming_parser = StreamingParser::new(Some(1000), None);
+        // Use single worker per file to avoid thread explosion
+        let streaming_parser = StreamingParser::new(Some(1000), Some(1)); // Force single worker
         let mut all_chunks = Vec::new();
         
         // Parse all assigned files and collect chunks

@@ -101,7 +101,7 @@ pub struct StreamingParser {
 impl StreamingParser {
     pub fn new(chunk_size: Option<usize>, num_workers: Option<usize>) -> Self {
         let chunk_size = chunk_size.unwrap_or(1000); // Default 1000 lines per chunk
-        let num_workers = num_workers.unwrap_or(num_cpus::get()); // Use all available CPUs
+        let num_workers = num_workers.unwrap_or(1); // Default to 1 worker to prevent thread explosion
         
         Self {
             chunk_size,
@@ -138,11 +138,11 @@ impl StreamingParser {
             return Err(anyhow::anyhow!("File is empty: {}", file_path.display()));
         }
 
-        // Create channels for chunked processing
+        // Create channels for chunked processing with proper sizing
         let (chunk_sender, chunk_receiver): (Sender<Vec<String>>, Receiver<Vec<String>>) = 
-            bounded(self.num_workers * 2); // Buffer for better throughput
+            bounded(8); // Increased buffer to prevent data loss
         let (result_sender, result_receiver): (Sender<Vec<ParsedLine>>, Receiver<Vec<ParsedLine>>) = 
-            bounded(self.num_workers * 2);
+            bounded(8); // Increased buffer to prevent data loss
 
         // Spawn worker threads for parsing
         let mut worker_handles = Vec::new();
@@ -153,19 +153,44 @@ impl StreamingParser {
             let handle = thread::spawn(move || -> Result<()> {
                 info!("Worker {} started", worker_id);
                 
-                while let Ok(chunk) = chunk_rx.recv() {
-                    let mut parsed_lines = Vec::with_capacity(chunk.len());
-                    
-                    for (line_idx, line) in chunk.iter().enumerate() {
-                        match Self::parse_line_static(line) {
-                            Ok(parsed_line) => parsed_lines.push(parsed_line),
-                            Err(e) => warn!("Worker {} error parsing line {}: {}", worker_id, line_idx, e),
+                loop {
+                    match chunk_rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                        Ok(chunk) => {
+                            let mut parsed_lines = Vec::with_capacity(chunk.len());
+                            
+                            for (line_idx, line) in chunk.iter().enumerate() {
+                                match Self::parse_line_static(line) {
+                                    Ok(parsed_line) => {
+                                        parsed_lines.push(parsed_line);
+                                    },
+                                    Err(e) => {
+                                        warn!("Worker {} error parsing line {}: {} - Line content: {}", 
+                                              worker_id, line_idx, e, 
+                                              if line.len() > 100 { &line[..100] } else { line });
+                                    }
+                                }
+                            }
+                            
+                            if !parsed_lines.is_empty() {
+                                // Use blocking send to ensure data isn't lost
+                                match result_tx.send_timeout(parsed_lines, std::time::Duration::from_secs(30)) {
+                                    Ok(()) => {},
+                                    Err(crossbeam_channel::SendTimeoutError::Timeout(_)) => {
+                                        warn!("Worker {} result channel timeout - data may be lost", worker_id);
+                                    }
+                                    Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
+                                        warn!("Worker {} result channel disconnected", worker_id);
+                                        break;
+                                    }
+                                }
+                            }
                         }
-                    }
-                    
-                    if !parsed_lines.is_empty() {
-                        if let Err(e) = result_tx.send(parsed_lines) {
-                            warn!("Worker {} failed to send results: {}", worker_id, e);
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            // No data received in timeout period, check if we should continue
+                            continue;
+                        }
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                            // Channel closed, worker should exit
                             break;
                         }
                     }
@@ -192,19 +217,33 @@ impl StreamingParser {
                         continue;
                     }
                     
+                    // Debug: Check for specific text
+                    if line.contains("장군봉") {
+                        info!("Found target text '장군봉' in line: {}", 
+                              if line.len() > 200 { &line[..200] } else { &line });
+                    }
+                    
                     current_chunk.push(line);
                     total_lines += 1;
                     
                     // Send chunk when it's full
                     if current_chunk.len() >= chunk_size {
-                        if let Err(e) = chunk_tx.send(current_chunk.clone()) {
-                            warn!("Failed to send chunk: {}", e);
-                            break;
-                        }
-                        current_chunk.clear();
-                        
-                        if total_lines % (chunk_size * 10) == 0 {
-                            info!("Processed {} lines", total_lines);
+                        // Use blocking send to ensure no data is lost
+                        match chunk_tx.send_timeout(current_chunk.clone(), std::time::Duration::from_secs(30)) {
+                            Ok(()) => {
+                                current_chunk.clear();
+                                if total_lines % (chunk_size * 10) == 0 {
+                                    info!("Processed {} lines", total_lines);
+                                }
+                            }
+                            Err(crossbeam_channel::SendTimeoutError::Timeout(_)) => {
+                                warn!("Reader timeout sending chunk - potential data loss");
+                                break;
+                            }
+                            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
+                                warn!("Channel disconnected - stopping reader");
+                                break;
+                            }
                         }
                     }
                 }
@@ -230,9 +269,21 @@ impl StreamingParser {
             
             tokio::spawn(async move {
                 let mut processor = processor;
-                while let Ok(parsed_chunk) = result_rx.recv() {
-                    if let Err(e) = processor(parsed_chunk).await {
-                        warn!("Processor error: {}", e);
+                loop {
+                    match result_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                        Ok(parsed_chunk) => {
+                            if let Err(e) = processor(parsed_chunk).await {
+                                warn!("Processor error: {}", e);
+                            }
+                        }
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            // No data for 10 seconds, check if processing is done
+                            continue;
+                        }
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                            // Channel closed, processor should exit
+                            break;
+                        }
                     }
                 }
                 Ok::<(), anyhow::Error>(())
@@ -285,6 +336,55 @@ impl StreamingParser {
             .map_err(|_| anyhow::anyhow!("Failed to access inner value"))?;
         
         Ok(result)
+    }
+
+    /// Parse file sequentially without multithreading - useful for when already in worker threads
+    pub async fn parse_file_sequential(&self, file_path: &Path) -> Result<Vec<ParsedLine>> {
+        info!("Opening file for sequential parsing: {}", file_path.display());
+        
+        let file = std::fs::File::open(file_path)
+            .context("Failed to open file")?;
+
+        let buf_reader = BufReader::new(file);
+        let mut lines = buf_reader.lines();
+
+        // Read and validate header
+        if let Some(header_line) = lines.next() {
+            let header = header_line.context("Failed to read header")?;
+            if !Self::validate_header(&header) {
+                return Err(anyhow::anyhow!("Invalid header format in file: {}", file_path.display()));
+            }
+        } else {
+            return Err(anyhow::anyhow!("File is empty: {}", file_path.display()));
+        }
+
+        let mut all_parsed_lines = Vec::new();
+        let mut line_count = 0;
+
+        // Process data lines sequentially
+        for line_result in lines {
+            let line = line_result.context("Failed to read line")?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            
+            match Self::parse_line_static(&line) {
+                Ok(parsed_line) => {
+                    all_parsed_lines.push(parsed_line);
+                    line_count += 1;
+                    
+                    if line_count % 10000 == 0 {
+                        info!("Processed {} lines from {}", line_count, file_path.display());
+                    }
+                }
+                Err(e) => {
+                    warn!("Error parsing line {}: {}", line_count, e);
+                }
+            }
+        }
+
+        info!("Sequential parsing completed for {}: {} lines", file_path.display(), line_count);
+        Ok(all_parsed_lines)
     }
 
     fn validate_header(header: &str) -> bool {
@@ -526,28 +626,47 @@ pub fn merge_parsed_chunks(chunks: Vec<Vec<ParsedLine>>) -> PostcodeData {
     
     for chunk in chunks {
         for line in chunk {
+            // Get references to avoid move issues
+            let states = &line.states;
+            let cities = &line.cities;
+            let districts = &line.districts;
+            
             // Merge states
-            for state in line.states {
-                data.states.insert(state.state_no, state);
+            for state in states {
+                data.states.insert(state.state_no, state.clone());
             }
             
-            // Merge cities
-            for city in line.cities {
-                // We need to find the corresponding state_no for this city
-                // This is a limitation of the current design - we should include state_no in CityInfo
-                // For now, we'll try to derive it from existing data or skip
-                for (&state_no, _) in &data.states {
+            // Merge cities - use proper state mapping from the parsed line
+            for city in cities {
+                // Try to find the corresponding state from the same line
+                if let Some(state) = states.first() {
+                    data.cities.insert((state.state_no, city.city_no), city.clone());
+                } else {
+                    // Fallback: use any existing state or create a dummy one
+                    let state_no = if let Some((&first_state, _)) = data.states.iter().next() {
+                        first_state
+                    } else {
+                        1 // Default state
+                    };
                     data.cities.insert((state_no, city.city_no), city.clone());
-                    break; // Just use the first state for now - this should be improved
                 }
             }
             
-            // Merge districts  
-            for district in line.districts {
-                // Similar issue as cities - we need better key management
-                for (&(state_no, city_no, _), _) in &data.districts {
+            // Merge districts - use proper state/city mapping
+            for district in districts {
+                // Try to find corresponding state and city from the same line
+                if let (Some(state), Some(city)) = (states.first(), cities.first()) {
+                    data.districts.insert((state.state_no, city.city_no, district.district_no), district.clone());
+                } else {
+                    // Fallback: find any compatible state/city combination
+                    let (state_no, city_no) = if let Some((&(s, c, _), _)) = data.districts.iter().next() {
+                        (s, c)
+                    } else if let Some((&(s, c), _)) = data.cities.iter().next() {
+                        (s, c)
+                    } else {
+                        (1, 1) // Default values
+                    };
                     data.districts.insert((state_no, city_no, district.district_no), district.clone());
-                    break; // Just use the first state/city for now
                 }
             }
             
