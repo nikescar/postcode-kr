@@ -3,5 +3,5 @@ pub mod parser;
 pub mod database;
 
 pub use postcode_crawler::PostcodeCrawler;
-pub use parser::{PostcodeParser, PostcodeData};
+pub use parser::{PostcodeParser, StreamingParser, PostcodeData, ParsedLine, merge_parsed_chunks};
 pub use database::{DatabaseExporter, PostgreSQLExporter, MySQLExporter, SQLiteExporter};

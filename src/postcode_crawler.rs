@@ -1,5 +1,5 @@
 use anyhow::{Result, Context};
-use log::{info, warn};
+use log::info;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use futures_util::StreamExt;
 use futures_util::future::join_all;
 
-use crate::parser::{PostcodeParser, PostcodeData};
+use crate::parser::{StreamingParser, PostcodeData, merge_parsed_chunks};
 use crate::database::{DatabaseExporter, PostgreSQLExporter, MySQLExporter, SQLiteExporter};
 
 pub struct PostcodeCrawler {
@@ -111,7 +111,8 @@ impl PostcodeCrawler {
             return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
         }
 
-        let mut parser = PostcodeParser::new();
+        let streaming_parser = StreamingParser::new(Some(1000), None);
+        let mut all_chunks = Vec::new();
         let mut entries = fs::read_dir(&zipcode_dir).await?;
 
         while let Some(entry) = entries.next_entry().await? {
@@ -119,11 +120,12 @@ impl PostcodeCrawler {
             
             if path.extension().and_then(|s| s.to_str()) == Some("txt") {
                 info!("Parsing file: {}", path.display());
-                parser.parse_file(&path).await?;
+                let file_chunks = streaming_parser.parse_file_chunked(&path).await?;
+                all_chunks.extend(file_chunks);
             }
         }
 
-        Ok(parser.into_data())
+        Ok(merge_parsed_chunks(all_chunks))
     }
 
     pub async fn parse_postcode_files_multithreaded(&self) -> Result<PostcodeData> {
@@ -190,19 +192,21 @@ impl PostcodeCrawler {
     }
 
     async fn parse_files_worker(files: Vec<PathBuf>, shared_data: Arc<Mutex<PostcodeData>>) -> Result<()> {
-        let mut local_parser = PostcodeParser::new();
+        let streaming_parser = StreamingParser::new(Some(1000), None);
+        let mut all_chunks = Vec::new();
         
-        // Parse all assigned files into local parser
+        // Parse all assigned files and collect chunks
         for file_path in files {
             info!("Worker parsing file: {}", file_path.display());
-            local_parser.parse_file(&file_path).await
+            let file_chunks = streaming_parser.parse_file_chunked(&file_path).await
                 .with_context(|| format!("Failed to parse file: {}", file_path.display()))?;
+            all_chunks.extend(file_chunks);
         }
 
         // Merge local data into shared data
         {
             let mut shared = shared_data.lock().await;
-            let local_data = local_parser.into_data();
+            let local_data = merge_parsed_chunks(all_chunks);
             Self::merge_postcode_data(&mut shared, local_data)?;
         }
 
