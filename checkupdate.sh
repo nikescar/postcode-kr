@@ -49,19 +49,36 @@ RUST_LOG=info ./target/release/postcode_crawl --output-dir "$EXPORT_DIR"
 
 # Compress exports
 echo "Compressing exports..."
-if [ -f "$EXPORT_DIR/postcode_pg.sql" ]; then
-    gzip -c "$EXPORT_DIR/postcode_pg.sql" > "$EXPORT_DIR/postcode_pg.sql.gz"
-    echo "Created: postcode_pg.sql.gz"
+# Full schema exports
+if [ -f "$EXPORT_DIR/postcode_pgsql_full.sql" ]; then
+    gzip -c "$EXPORT_DIR/postcode_pgsql_full.sql" > "$EXPORT_DIR/postcode_pgsql_full.sql.gz"
+    echo "Created: postcode_pgsql_full.sql.gz"
 fi
 
-if [ -f "$EXPORT_DIR/postcode_mysql.sql" ]; then
-    gzip -c "$EXPORT_DIR/postcode_mysql.sql" > "$EXPORT_DIR/postcode_mysql.sql.gz"
-    echo "Created: postcode_mysql.sql.gz"
+if [ -f "$EXPORT_DIR/postcode_mysql_full.sql" ]; then
+    gzip -c "$EXPORT_DIR/postcode_mysql_full.sql" > "$EXPORT_DIR/postcode_mysql_full.sql.gz"
+    echo "Created: postcode_mysql_full.sql.gz"
 fi
 
-if [ -f "$EXPORT_DIR/postcode_sqlite.db" ]; then
-    gzip -c "$EXPORT_DIR/postcode_sqlite.db" > "$EXPORT_DIR/postcode_sqlite.db.gz"
-    echo "Created: postcode_sqlite.db.gz"
+if [ -f "$EXPORT_DIR/postcode_sqlite_full.db" ]; then
+    gzip -c "$EXPORT_DIR/postcode_sqlite_full.db" > "$EXPORT_DIR/postcode_sqlite_full.db.gz"
+    echo "Created: postcode_sqlite_full.db.gz"
+fi
+
+# Minimal schema exports
+if [ -f "$EXPORT_DIR/postcode_pgsql_minimal.sql" ]; then
+    gzip -c "$EXPORT_DIR/postcode_pgsql_minimal.sql" > "$EXPORT_DIR/postcode_pgsql_minimal.sql.gz"
+    echo "Created: postcode_pgsql_minimal.sql.gz"
+fi
+
+if [ -f "$EXPORT_DIR/postcode_mysql_minimal.sql" ]; then
+    gzip -c "$EXPORT_DIR/postcode_mysql_minimal.sql" > "$EXPORT_DIR/postcode_mysql_minimal.sql.gz"
+    echo "Created: postcode_mysql_minimal.sql.gz"
+fi
+
+if [ -f "$EXPORT_DIR/postcode_sqlite_minimal.db" ]; then
+    gzip -c "$EXPORT_DIR/postcode_sqlite_minimal.db" > "$EXPORT_DIR/postcode_sqlite_minimal.db.gz"
+    echo "Created: postcode_sqlite_minimal.db.gz"
 fi
 
 # Remove previous release (we only keep the latest)
@@ -84,15 +101,25 @@ gh release create "$RELEASE_TAG" \
     --title "$RELEASE_NAME" \
     --notes "Updated Korean postcode data as of $(date '+%Y-%m-%d')
 
-Files included:
-- postcode_pg.sql.gz - PostgreSQL dump (~43 MB)
-- postcode_mysql.sql.gz - MySQL dump (~43 MB)
-- postcode_sqlite.db.gz - SQLite database (~55 MB)
+**Full Schema (with English columns):**
+- postcode_pgsql_full.sql.gz - PostgreSQL dump (~43 MB)
+- postcode_mysql_full.sql.gz - MySQL dump (~43 MB)
+- postcode_sqlite_full.db.gz - SQLite database (~55 MB)
+
+**Minimal Schema (Korean-only, 25-30% smaller):**
+- postcode_pgsql_minimal.sql.gz - PostgreSQL dump (~30 MB)
+- postcode_mysql_minimal.sql.gz - MySQL dump (~30 MB)
+- postcode_sqlite_minimal.db.gz - SQLite database (~42 MB)
+
+The minimal schema removes English columns (*_en), district_order, and generated columns while preserving all Korean data needed for address search.
 
 Note: Only the latest release is kept. Historical data is not retained." \
-    "$EXPORT_DIR/postcode_pg.sql.gz" \
-    "$EXPORT_DIR/postcode_mysql.sql.gz" \
-    "$EXPORT_DIR/postcode_sqlite.db.gz"
+    "$EXPORT_DIR/postcode_pgsql_full.sql.gz" \
+    "$EXPORT_DIR/postcode_mysql_full.sql.gz" \
+    "$EXPORT_DIR/postcode_sqlite_full.db.gz" \
+    "$EXPORT_DIR/postcode_pgsql_minimal.sql.gz" \
+    "$EXPORT_DIR/postcode_mysql_minimal.sql.gz" \
+    "$EXPORT_DIR/postcode_sqlite_minimal.db.gz"
 
 echo "Release created: $RELEASE_TAG"
 
