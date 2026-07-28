@@ -934,18 +934,33 @@ impl PostcodeCrawler {
                     let building_key = format!("{}|{}", postcode, building.building_code);
                     if !self.exported_buildings.contains(&building_key) {
                         self.exported_buildings.insert(building_key);
-                        building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
-                            building.postcode.replace("'", "''"),
-                            building.street_code.replace("'", "''"),
-                            building.building_main.replace("'", "''"),
-                            building.building_sub.replace("'", "''"),
-                            building.building_code.replace("'", "''"),
-                            building.building_name.replace("'", "''"),
-                            building.building_name.replace("'", "''"),
-                            building.mountain.replace("'", "''"),
-                            building.ground_main.replace("'", "''"),
-                            building.district_order.replace("'", "''"),
-                            building.ground_sub.replace("'", "''")));
+                        if minimal {
+                            // Minimal: exclude building_name_en and district_order
+                            building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                                building.postcode.replace("'", "''"),
+                                building.street_code.replace("'", "''"),
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.mountain.replace("'", "''"),
+                                building.ground_main.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")));
+                        } else {
+                            // Full: include all fields
+                            building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                                building.postcode.replace("'", "''"),
+                                building.street_code.replace("'", "''"),
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.mountain.replace("'", "''"),
+                                building.ground_main.replace("'", "''"),
+                                building.district_order.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")));
+                        }
                         new_count += 1;
                     } else {
                         dup_count += 1;
@@ -955,7 +970,11 @@ impl PostcodeCrawler {
 
             if !building_values.is_empty() {
                 info!("Generating SQL for {} new buildings (skipping {} duplicates)", new_count, dup_count);
-                sql.push_str("INSERT INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
+                if minimal {
+                    sql.push_str("INSERT INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, ground_sub) VALUES\n");
+                } else {
+                    sql.push_str("INSERT INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
+                }
                 sql.push_str(&building_values.join(",\n"));
                 sql.push_str(" ON CONFLICT DO NOTHING;\n\n");
             } else if total_buildings > 0 {
@@ -1112,23 +1131,42 @@ impl PostcodeCrawler {
                     let building_key = format!("{}|{}", postcode, building.building_code);
                     if !self.exported_buildings.contains(&building_key) {
                         self.exported_buildings.insert(building_key);
-                        building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
-                            building.postcode.replace("'", "''"),
-                            building.street_code.replace("'", "''"),
-                            building.building_main.replace("'", "''"),
-                            building.building_sub.replace("'", "''"),
-                            building.building_code.replace("'", "''"),
-                            building.building_name.replace("'", "''"),
-                            building.building_name.replace("'", "''"),
-                            building.mountain.replace("'", "''"),
-                            building.ground_main.replace("'", "''"),
-                            building.district_order.replace("'", "''"),
-                            building.ground_sub.replace("'", "''")));
+                        if minimal {
+                            // Minimal: exclude building_name_en and district_order
+                            building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                                building.postcode.replace("'", "''"),
+                                building.street_code.replace("'", "''"),
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.mountain.replace("'", "''"),
+                                building.ground_main.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")));
+                        } else {
+                            // Full: include all fields
+                            building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                                building.postcode.replace("'", "''"),
+                                building.street_code.replace("'", "''"),
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.building_name.replace("'", "''"),
+                                building.mountain.replace("'", "''"),
+                                building.ground_main.replace("'", "''"),
+                                building.district_order.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")));
+                        }
                     }
                 }
             }
             if !building_values.is_empty() {
-                sql.push_str("INSERT IGNORE INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
+                if minimal {
+                    sql.push_str("INSERT IGNORE INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, ground_sub) VALUES\n");
+                } else {
+                    sql.push_str("INSERT IGNORE INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
+                }
                 sql.push_str(&building_values.join(",\n"));
                 sql.push_str(";\n\n");
             }

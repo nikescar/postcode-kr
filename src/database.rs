@@ -1003,37 +1003,72 @@ impl DatabaseExporter for SQLiteExporter {
                             let table_name = format!("pcode_{}{}{}", state_no, city_no, district_no);
 
                             // Create table if it doesn't exist
-                            let create_sql = format!(
-                                "CREATE TABLE IF NOT EXISTS {} (
-                                    building_code TEXT PRIMARY KEY,
-                                    street_code TEXT,
-                                    postcode TEXT,
-                                    building_main TEXT,
-                                    building_sub TEXT,
-                                    building_name TEXT,
-                                    mountain TEXT,
-                                    ground_main TEXT,
-                                    district_order TEXT,
-                                    ground_sub TEXT
-                                )", table_name
-                            );
+                            let create_sql = if minimal_flag {
+                                // Minimal: exclude district_order
+                                format!(
+                                    "CREATE TABLE IF NOT EXISTS {} (
+                                        building_code TEXT PRIMARY KEY,
+                                        street_code TEXT,
+                                        postcode TEXT,
+                                        building_main TEXT,
+                                        building_sub TEXT,
+                                        building_name TEXT,
+                                        mountain TEXT,
+                                        ground_main TEXT,
+                                        ground_sub TEXT
+                                    )", table_name
+                                )
+                            } else {
+                                // Full: include all fields
+                                format!(
+                                    "CREATE TABLE IF NOT EXISTS {} (
+                                        building_code TEXT PRIMARY KEY,
+                                        street_code TEXT,
+                                        postcode TEXT,
+                                        building_main TEXT,
+                                        building_sub TEXT,
+                                        building_name TEXT,
+                                        mountain TEXT,
+                                        ground_main TEXT,
+                                        district_order TEXT,
+                                        ground_sub TEXT
+                                    )", table_name
+                                )
+                            };
                             tx.execute(&create_sql, [])?;
 
-                            tx.execute(
-                                &format!("INSERT OR REPLACE INTO {} (building_code, street_code, postcode, building_main, building_sub, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", table_name),
-                                params![
-                                    building.building_code,
-                                    building.street_code,
-                                    building.postcode,
-                                    building.building_main,
-                                    building.building_sub,
-                                    building.building_name,
-                                    building.mountain,
-                                    building.ground_main,
-                                    building.district_order,
-                                    building.ground_sub
-                                ],
-                            )?;
+                            if minimal_flag {
+                                tx.execute(
+                                    &format!("INSERT OR REPLACE INTO {} (building_code, street_code, postcode, building_main, building_sub, building_name, mountain, ground_main, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
+                                    params![
+                                        building.building_code,
+                                        building.street_code,
+                                        building.postcode,
+                                        building.building_main,
+                                        building.building_sub,
+                                        building.building_name,
+                                        building.mountain,
+                                        building.ground_main,
+                                        building.ground_sub
+                                    ],
+                                )?;
+                            } else {
+                                tx.execute(
+                                    &format!("INSERT OR REPLACE INTO {} (building_code, street_code, postcode, building_main, building_sub, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", table_name),
+                                    params![
+                                        building.building_code,
+                                        building.street_code,
+                                        building.postcode,
+                                        building.building_main,
+                                        building.building_sub,
+                                        building.building_name,
+                                        building.mountain,
+                                        building.ground_main,
+                                        building.district_order,
+                                        building.ground_sub
+                                    ],
+                                )?;
+                            }
                         }
                     }
                 }
