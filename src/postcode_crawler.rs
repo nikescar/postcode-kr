@@ -2,6 +2,7 @@ use anyhow::{Result, Context};
 use log::info;
 use std::path::PathBuf;
 use std::process::Command;
+use std::collections::HashSet;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use futures_util::StreamExt;
@@ -13,6 +14,13 @@ use crate::database::{DatabaseExporter, PostgreSQLExporter, MySQLExporter, SQLit
 pub struct PostcodeCrawler {
     output_dir: String,
     work_dir: PathBuf,
+    // Deduplication tracking for incremental exports
+    exported_states: HashSet<u8>,
+    exported_cities: HashSet<(u8, u16)>,
+    exported_districts: HashSet<(u8, u16, u8)>,
+    exported_streets: HashSet<String>,
+    exported_addresses: HashSet<String>,
+    exported_buildings: HashSet<String>,
 }
 
 impl PostcodeCrawler {
@@ -20,6 +28,12 @@ impl PostcodeCrawler {
         Self {
             output_dir,
             work_dir: PathBuf::from("./work"),
+            exported_states: HashSet::new(),
+            exported_cities: HashSet::new(),
+            exported_districts: HashSet::new(),
+            exported_streets: HashSet::new(),
+            exported_addresses: HashSet::new(),
+            exported_buildings: HashSet::new(),
         }
     }
 
@@ -28,7 +42,23 @@ impl PostcodeCrawler {
         Self {
             output_dir,
             work_dir,
+            exported_states: HashSet::new(),
+            exported_cities: HashSet::new(),
+            exported_districts: HashSet::new(),
+            exported_streets: HashSet::new(),
+            exported_addresses: HashSet::new(),
+            exported_buildings: HashSet::new(),
         }
+    }
+
+    /// Reset deduplication tracking (call before starting a new export type)
+    fn reset_deduplication_tracking(&mut self) {
+        self.exported_states.clear();
+        self.exported_cities.clear();
+        self.exported_districts.clear();
+        self.exported_streets.clear();
+        self.exported_addresses.clear();
+        self.exported_buildings.clear();
     }
 
     pub async fn download_postcode_data(&self, force_download: bool) -> Result<()> {
@@ -217,9 +247,12 @@ impl PostcodeCrawler {
     }
 
     /// Process files one at a time and append to SQL export after each file
-    pub async fn parse_and_export_postgresql_incremental(&self, sql_path: &PathBuf) -> Result<()> {
+    pub async fn parse_and_export_postgresql_incremental(&mut self, sql_path: &PathBuf) -> Result<()> {
+        // Reset deduplication tracking for this export
+        self.reset_deduplication_tracking();
+
         let zipcode_dir = self.work_dir.join("zipcode_DB");
-        
+
         if !zipcode_dir.exists() {
             return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
         }
@@ -289,9 +322,12 @@ impl PostcodeCrawler {
     }
 
     /// Process files one at a time and append to MySQL export after each file
-    pub async fn parse_and_export_mysql_incremental(&self, sql_path: &PathBuf) -> Result<()> {
+    pub async fn parse_and_export_mysql_incremental(&mut self, sql_path: &PathBuf) -> Result<()> {
+        // Reset deduplication tracking for this export
+        self.reset_deduplication_tracking();
+
         let zipcode_dir = self.work_dir.join("zipcode_DB");
-        
+
         if !zipcode_dir.exists() {
             return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
         }
@@ -361,9 +397,12 @@ impl PostcodeCrawler {
     }
 
     /// Process files one at a time and update SQLite database after each file
-    pub async fn parse_and_export_sqlite_incremental(&self, db_path: &PathBuf) -> Result<()> {
+    pub async fn parse_and_export_sqlite_incremental(&mut self, db_path: &PathBuf) -> Result<()> {
+        // Reset deduplication tracking for this export (though SQLite uses INSERT OR REPLACE)
+        self.reset_deduplication_tracking();
+
         let zipcode_dir = self.work_dir.join("zipcode_DB");
-        
+
         if !zipcode_dir.exists() {
             return Err(anyhow::anyhow!("zipcode_DB directory not found in work directory"));
         }
@@ -556,7 +595,7 @@ impl PostcodeCrawler {
         sql
     }
 
-    async fn append_postgresql_data(&self, _exporter: &PostgreSQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
+    async fn append_postgresql_data(&mut self, _exporter: &PostgreSQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
         let data_sql = self.generate_postgresql_insert_statements(data);
         
         // Debug: Log the length of generated SQL
@@ -589,7 +628,7 @@ impl PostcodeCrawler {
         Ok(())
     }
 
-    async fn append_mysql_data(&self, _exporter: &MySQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
+    async fn append_mysql_data(&mut self, _exporter: &MySQLExporter, sql_path: &PathBuf, data: &PostcodeData) -> Result<()> {
         let data_sql = self.generate_mysql_insert_statements(data);
         
         // Debug: Log the length of generated SQL
@@ -622,85 +661,149 @@ impl PostcodeCrawler {
         Ok(())
     }
 
-    fn generate_postgresql_insert_statements(&self, data: &PostcodeData) -> String {
+    fn generate_postgresql_insert_statements(&mut self, data: &PostcodeData) -> String {
         let mut sql = String::new();
-        
+
         info!("Generating PostgreSQL SQL for: {} states, {} cities, {} districts, {} streets, {} addresses, {} buildings",
-            data.states.len(), data.cities.len(), data.districts.len(), 
+            data.states.len(), data.cities.len(), data.districts.len(),
             data.streets.len(), data.addresses.len(), data.buildings.len());
-        
-        // Insert states
-        if !data.states.is_empty() {
-            info!("Generating SQL for {} states", data.states.len());
+
+        // Insert states (with deduplication)
+        let new_states: Vec<_> = data.states.values()
+            .filter(|state| !self.exported_states.contains(&state.state_no))
+            .collect();
+
+        if !new_states.is_empty() {
+            info!("Generating SQL for {} new states (skipping {} duplicates)",
+                new_states.len(), data.states.len() - new_states.len());
             sql.push_str("INSERT INTO pcode (state_no, state, state_en) VALUES\n");
-            let state_values: Vec<String> = data.states.values()
-                .map(|state| format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''")))
+            let state_values: Vec<String> = new_states.iter()
+                .map(|state| {
+                    self.exported_states.insert(state.state_no);
+                    format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&state_values.join(",\n"));
             sql.push_str(" ON CONFLICT (state_no) DO NOTHING;\n\n");
+        } else if !data.states.is_empty() {
+            info!("Skipping {} duplicate states", data.states.len());
         }
         
-        // Insert cities (using the complex key structure)
-        if !data.cities.is_empty() {
-            info!("Generating SQL for {} cities", data.cities.len());
+        // Insert cities (with deduplication using complex key structure)
+        let new_cities: Vec<_> = data.cities.iter()
+            .filter(|((state_no, city_no), _)| !self.exported_cities.contains(&(*state_no, *city_no)))
+            .collect();
+
+        if !new_cities.is_empty() {
+            info!("Generating SQL for {} new cities (skipping {} duplicates)",
+                new_cities.len(), data.cities.len() - new_cities.len());
             sql.push_str("INSERT INTO pcode_city (city_no, state_no, city, city_en) VALUES\n");
-            let city_values: Vec<String> = data.cities.iter()
-                .map(|((state_no, city_no), city)| format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''")))
+            let city_values: Vec<String> = new_cities.iter()
+                .map(|((state_no, city_no), city)| {
+                    self.exported_cities.insert((*state_no, *city_no));
+                    format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&city_values.join(",\n"));
             sql.push_str(" ON CONFLICT (city_no) DO NOTHING;\n\n");
+        } else if !data.cities.is_empty() {
+            info!("Skipping {} duplicate cities", data.cities.len());
         }
         
-        // Insert districts (using the complex key structure)
-        if !data.districts.is_empty() {
-            info!("Generating SQL for {} districts", data.districts.len());
+        // Insert districts (with deduplication using complex key structure)
+        let new_districts: Vec<_> = data.districts.iter()
+            .filter(|((state_no, city_no, district_no), _)| !self.exported_districts.contains(&(*state_no, *city_no, *district_no)))
+            .collect();
+
+        if !new_districts.is_empty() {
+            info!("Generating SQL for {} new districts (skipping {} duplicates)",
+                new_districts.len(), data.districts.len() - new_districts.len());
             sql.push_str("INSERT INTO pcode_district (district_no, city_no, district, district_en) VALUES\n");
-            let district_values: Vec<String> = data.districts.iter()
-                .map(|((_state_no, city_no, district_no), district)| format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''")))
+            let district_values: Vec<String> = new_districts.iter()
+                .map(|((state_no, city_no, district_no), district)| {
+                    self.exported_districts.insert((*state_no, *city_no, *district_no));
+                    format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&district_values.join(",\n"));
             sql.push_str(" ON CONFLICT (district_no) DO NOTHING;\n\n");
+        } else if !data.districts.is_empty() {
+            info!("Skipping {} duplicate districts", data.districts.len());
         }
         
-        // Insert streets (simplified - using street_code as ID and district_code as reference)
-        if !data.streets.is_empty() {
-            info!("Generating SQL for {} streets", data.streets.len());
+        // Insert streets (with deduplication using street_code)
+        let new_streets: Vec<_> = data.streets.values()
+            .filter(|street| !self.exported_streets.contains(&street.street_code))
+            .collect();
+
+        if !new_streets.is_empty() {
+            info!("Generating SQL for {} new streets (skipping {} duplicates)",
+                new_streets.len(), data.streets.len() - new_streets.len());
             sql.push_str("INSERT INTO pcode_street (street_no, district_no, street, street_en) VALUES\n");
-            let street_values: Vec<String> = data.streets.values()
-                .map(|street| format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''")))
+            let street_values: Vec<String> = new_streets.iter()
+                .map(|street| {
+                    self.exported_streets.insert(street.street_code.clone());
+                    format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&street_values.join(",\n"));
             sql.push_str(" ON CONFLICT (street_no) DO NOTHING;\n\n");
+        } else if !data.streets.is_empty() {
+            info!("Skipping {} duplicate streets", data.streets.len());
         }
         
-        // Insert addresses (using district_code as postcode and reference)
-        if !data.addresses.is_empty() {
-            info!("Generating SQL for {} addresses", data.addresses.len());
+        // Insert addresses (with deduplication using key/postcode)
+        let new_addresses: Vec<_> = data.addresses.iter()
+            .filter(|(key, _)| !self.exported_addresses.contains(*key))
+            .collect();
+
+        if !new_addresses.is_empty() {
+            info!("Generating SQL for {} new addresses (skipping {} duplicates)",
+                new_addresses.len(), data.addresses.len() - new_addresses.len());
             sql.push_str("INSERT INTO pcode_address (postcode, street_no, street_address, street_address_en) VALUES\n");
-            let address_values: Vec<String> = data.addresses.iter()
-                .map(|(key, address)| format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''")))
+            let address_values: Vec<String> = new_addresses.iter()
+                .map(|(key, address)| {
+                    self.exported_addresses.insert((*key).clone());
+                    format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&address_values.join(",\n"));
             sql.push_str(" ON CONFLICT (postcode) DO NOTHING;\n\n");
+        } else if !data.addresses.is_empty() {
+            info!("Skipping {} duplicate addresses", data.addresses.len());
         }
         
-        // Insert buildings
+        // Insert buildings (with deduplication using postcode+building_name composite key)
         if !data.buildings.is_empty() {
             let total_buildings: usize = data.buildings.values().map(|v| v.len()).sum();
-            info!("Generating SQL for {} building groups ({} total buildings)", data.buildings.len(), total_buildings);
-            sql.push_str("INSERT INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
             let mut building_values = Vec::new();
+            let mut new_count = 0;
+            let mut dup_count = 0;
+
             for (postcode, buildings) in &data.buildings {
                 for building in buildings {
-                    building_values.push(format!("('{}', '{}', '{}')", 
-                        postcode, 
-                        building.building_name.replace("'", "''"), 
-                        building.building_name.replace("'", "''")));  // Using same field for both since no _en field exists
+                    // Use composite key: postcode + building_name (since that's what gets inserted)
+                    let building_key = format!("{}|{}", postcode, building.building_name);
+                    if !self.exported_buildings.contains(&building_key) {
+                        self.exported_buildings.insert(building_key);
+                        building_values.push(format!("('{}', '{}', '{}')",
+                            postcode,
+                            building.building_name.replace("'", "''"),
+                            building.building_name.replace("'", "''")));
+                        new_count += 1;
+                    } else {
+                        dup_count += 1;
+                    }
                 }
             }
+
             if !building_values.is_empty() {
+                info!("Generating SQL for {} new buildings (skipping {} duplicates)", new_count, dup_count);
+                sql.push_str("INSERT INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
                 sql.push_str(&building_values.join(",\n"));
                 sql.push_str(";\n\n");
+            } else if total_buildings > 0 {
+                info!("Skipping {} duplicate buildings", total_buildings);
             }
         }
         
@@ -708,77 +811,117 @@ impl PostcodeCrawler {
         sql
     }
 
-    fn generate_mysql_insert_statements(&self, data: &PostcodeData) -> String {
+    fn generate_mysql_insert_statements(&mut self, data: &PostcodeData) -> String {
         let mut sql = String::new();
-        
-        // Insert states (using IGNORE for duplicates)
-        if !data.states.is_empty() {
+
+        // Insert states (with deduplication) - same logic as PostgreSQL
+        let new_states: Vec<_> = data.states.values()
+            .filter(|state| !self.exported_states.contains(&state.state_no))
+            .collect();
+
+        if !new_states.is_empty() {
             sql.push_str("INSERT IGNORE INTO pcode (state_no, state, state_en) VALUES\n");
-            let state_values: Vec<String> = data.states.values()
-                .map(|state| format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''")))
+            let state_values: Vec<String> = new_states.iter()
+                .map(|state| {
+                    self.exported_states.insert(state.state_no);
+                    format!("({}, '{}', '{}')", state.state_no, state.state.replace("'", "''"), state.state_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&state_values.join(",\n"));
             sql.push_str(";\n\n");
         }
-        
-        // Insert cities (using the complex key structure)
-        if !data.cities.is_empty() {
+
+        // Insert cities (with deduplication)
+        let new_cities: Vec<_> = data.cities.iter()
+            .filter(|((state_no, city_no), _)| !self.exported_cities.contains(&(*state_no, *city_no)))
+            .collect();
+
+        if !new_cities.is_empty() {
             sql.push_str("INSERT IGNORE INTO pcode_city (city_no, state_no, city, city_en) VALUES\n");
-            let city_values: Vec<String> = data.cities.iter()
-                .map(|((state_no, city_no), city)| format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''")))
+            let city_values: Vec<String> = new_cities.iter()
+                .map(|((state_no, city_no), city)| {
+                    self.exported_cities.insert((*state_no, *city_no));
+                    format!("({}, {}, '{}', '{}')", city_no, state_no, city.city.replace("'", "''"), city.city_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&city_values.join(",\n"));
             sql.push_str(";\n\n");
         }
-        
-        // Insert districts (using the complex key structure)
-        if !data.districts.is_empty() {
+
+        // Insert districts (with deduplication)
+        let new_districts: Vec<_> = data.districts.iter()
+            .filter(|((state_no, city_no, district_no), _)| !self.exported_districts.contains(&(*state_no, *city_no, *district_no)))
+            .collect();
+
+        if !new_districts.is_empty() {
             sql.push_str("INSERT IGNORE INTO pcode_district (district_no, city_no, district, district_en) VALUES\n");
-            let district_values: Vec<String> = data.districts.iter()
-                .map(|((_state_no, city_no, district_no), district)| format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''")))
+            let district_values: Vec<String> = new_districts.iter()
+                .map(|((state_no, city_no, district_no), district)| {
+                    self.exported_districts.insert((*state_no, *city_no, *district_no));
+                    format!("({}, {}, '{}', '{}')", district_no, city_no, district.district.replace("'", "''"), district.district_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&district_values.join(",\n"));
             sql.push_str(";\n\n");
         }
-        
-        // Insert streets (simplified - using street_code as ID and district_code as reference)
-        if !data.streets.is_empty() {
+
+        // Insert streets (with deduplication)
+        let new_streets: Vec<_> = data.streets.values()
+            .filter(|street| !self.exported_streets.contains(&street.street_code))
+            .collect();
+
+        if !new_streets.is_empty() {
             sql.push_str("INSERT IGNORE INTO pcode_street (street_no, district_no, street, street_en) VALUES\n");
-            let street_values: Vec<String> = data.streets.values()
-                .map(|street| format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''")))
+            let street_values: Vec<String> = new_streets.iter()
+                .map(|street| {
+                    self.exported_streets.insert(street.street_code.clone());
+                    format!("('{}', '{}', '{}', '{}')", street.street_code, street.district_code, street.street.replace("'", "''"), street.street_en.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&street_values.join(",\n"));
             sql.push_str(";\n\n");
         }
-        
-        // Insert addresses (using district_code as postcode and reference)
-        if !data.addresses.is_empty() {
+
+        // Insert addresses (with deduplication)
+        let new_addresses: Vec<_> = data.addresses.iter()
+            .filter(|(key, _)| !self.exported_addresses.contains(*key))
+            .collect();
+
+        if !new_addresses.is_empty() {
             sql.push_str("INSERT IGNORE INTO pcode_address (postcode, street_no, street_address, street_address_en) VALUES\n");
-            let address_values: Vec<String> = data.addresses.iter()
-                .map(|(key, address)| format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''")))
+            let address_values: Vec<String> = new_addresses.iter()
+                .map(|(key, address)| {
+                    self.exported_addresses.insert((*key).clone());
+                    format!("('{}', '{}', '{}', '{}')", key, address.district_code, address.district_name.replace("'", "''"), address.admin_name.replace("'", "''"))
+                })
                 .collect();
             sql.push_str(&address_values.join(",\n"));
             sql.push_str(";\n\n");
         }
-        
-        // Insert buildings
+
+        // Insert buildings (with deduplication using postcode+building_name composite key)
         if !data.buildings.is_empty() {
-            sql.push_str("INSERT IGNORE INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
             let mut building_values = Vec::new();
             for (postcode, buildings) in &data.buildings {
                 for building in buildings {
-                    building_values.push(format!("('{}', '{}', '{}')", 
-                        postcode, 
-                        building.building_name.replace("'", "''"), 
-                        building.building_name.replace("'", "''")));  // Using same field for both since no _en field exists
+                    // Use composite key: postcode + building_name (since that's what gets inserted)
+                    let building_key = format!("{}|{}", postcode, building.building_name);
+                    if !self.exported_buildings.contains(&building_key) {
+                        self.exported_buildings.insert(building_key);
+                        building_values.push(format!("('{}', '{}', '{}')",
+                            postcode,
+                            building.building_name.replace("'", "''"),
+                            building.building_name.replace("'", "''")));
+                    }
                 }
             }
             if !building_values.is_empty() {
+                sql.push_str("INSERT IGNORE INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
                 sql.push_str(&building_values.join(",\n"));
                 sql.push_str(";\n\n");
             }
         }
-        
+
         sql
     }
 

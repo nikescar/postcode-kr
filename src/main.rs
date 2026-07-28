@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&cli.output_dir)?;
 
     // Initialize crawler
-    let crawler = PostcodeCrawler::new(cli.output_dir.clone());
+    let mut crawler = PostcodeCrawler::new(cli.output_dir.clone());
 
     // Download and extract postcode data (skip for test data)
     info!("Downloading postcode data...");

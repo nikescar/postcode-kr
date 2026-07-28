@@ -704,7 +704,7 @@ impl DatabaseExporter for SQLiteExporter {
     
     async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize) -> Result<()> {
         let pool = Self::create_connection_pool(output_path).await?;
-        
+
         // Create main state table - pcode
         {
             let pool_clone = pool.clone();
@@ -723,34 +723,167 @@ impl DatabaseExporter for SQLiteExporter {
         }
 
         // Insert state data
-        let state_task = {
+        {
             let pool_clone = pool.clone();
             let states = data.states.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
                 let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
-                
+
                 let limited_states: Vec<_> = if limit_per_table > 0 {
                     states.values().take(limit_per_table).collect()
                 } else {
                     states.values().collect()
                 };
-                
+
                 for state in limited_states {
                     tx.execute(
                         "INSERT OR REPLACE INTO pcode (state_no, state, state_en) VALUES (?1, ?2, ?3)",
                         params![state.state_no, state.state, state.state_en],
                     ).context("Failed to insert state data")?;
                 }
-                
+
                 tx.commit().context("Failed to commit state data")?;
                 Ok(())
-            })
-        };
+            }).await??;
+        }
 
-        // Wait for state task
-        state_task.await??;
-        
+        // Insert street data
+        if !data.streets.is_empty() {
+            let pool_clone = pool.clone();
+            let streets = data.streets.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let conn = pool_clone.get().context("Failed to get connection from pool")?;
+                let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
+
+                for street in streets.values() {
+                    if street.street_code.len() >= 5 {
+                        let state_no = &street.street_code[0..2];
+                        let city_no = &street.street_code[2..5];
+                        let table_name = format!("pcode_{}{}S", state_no, city_no);
+
+                        // Create table if it doesn't exist
+                        tx.execute(
+                            &format!(
+                                "CREATE TABLE IF NOT EXISTS {} (
+                                    street_code TEXT PRIMARY KEY,
+                                    street TEXT NOT NULL,
+                                    street_en TEXT NOT NULL,
+                                    postcode TEXT NOT NULL,
+                                    district_code TEXT NOT NULL
+                                )", table_name
+                            ),
+                            [],
+                        )?;
+
+                        tx.execute(
+                            &format!("INSERT OR REPLACE INTO {} (street_code, street, street_en, postcode, district_code) VALUES (?1, ?2, ?3, ?4, ?5)", table_name),
+                            params![street.street_code, street.street, street.street_en, street.postcode, street.district_code],
+                        )?;
+                    }
+                }
+
+                tx.commit().context("Failed to commit street data")?;
+                Ok(())
+            }).await??;
+        }
+
+        // Insert address data
+        if !data.addresses.is_empty() {
+            let pool_clone = pool.clone();
+            let addresses = data.addresses.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let conn = pool_clone.get().context("Failed to get connection from pool")?;
+                let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
+
+                for address in addresses.values() {
+                    if address.district_code.len() >= 5 {
+                        let state_no = &address.district_code[0..2];
+                        let city_no = &address.district_code[2..5];
+                        let table_name = format!("pcode_{}{}A", state_no, city_no);
+
+                        // Create table if it doesn't exist
+                        tx.execute(
+                            &format!(
+                                "CREATE TABLE IF NOT EXISTS {} (
+                                    district_code TEXT PRIMARY KEY,
+                                    district_name TEXT NOT NULL,
+                                    ri_name TEXT,
+                                    admin_name TEXT
+                                )", table_name
+                            ),
+                            [],
+                        )?;
+
+                        tx.execute(
+                            &format!("INSERT OR REPLACE INTO {} (district_code, district_name, ri_name, admin_name) VALUES (?1, ?2, ?3, ?4)", table_name),
+                            params![address.district_code, address.district_name, address.ri_name, address.admin_name],
+                        )?;
+                    }
+                }
+
+                tx.commit().context("Failed to commit address data")?;
+                Ok(())
+            }).await??;
+        }
+
+        // Insert building data
+        if !data.buildings.is_empty() {
+            let pool_clone = pool.clone();
+            let buildings = data.buildings.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let conn = pool_clone.get().context("Failed to get connection from pool")?;
+                let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
+
+                for (_key, building_list) in &buildings {
+                    for building in building_list {
+                        if building.building_code.len() >= 7 {
+                            let state_no = &building.building_code[0..2];
+                            let city_no = &building.building_code[2..5];
+                            let district_no = &building.building_code[5..7];
+                            let table_name = format!("pcode_{}{}{}", state_no, city_no, district_no);
+
+                            // Create table if it doesn't exist
+                            tx.execute(
+                                &format!(
+                                    "CREATE TABLE IF NOT EXISTS {} (
+                                        street_code TEXT PRIMARY KEY,
+                                        building_main TEXT,
+                                        building_sub TEXT,
+                                        building_code TEXT,
+                                        building_name TEXT,
+                                        mountain TEXT,
+                                        ground_main TEXT,
+                                        district_order TEXT,
+                                        ground_sub TEXT
+                                    )", table_name
+                                ),
+                                [],
+                            )?;
+
+                            tx.execute(
+                                &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
+                                params![
+                                    building.street_code,
+                                    building.building_main,
+                                    building.building_sub,
+                                    building.building_code,
+                                    building.building_name,
+                                    building.mountain,
+                                    building.ground_main,
+                                    building.district_order,
+                                    building.ground_sub
+                                ],
+                            )?;
+                        }
+                    }
+                }
+
+                tx.commit().context("Failed to commit building data")?;
+                Ok(())
+            }).await??;
+        }
+
         info!("SQLite database created");
         Ok(())
     }
