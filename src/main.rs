@@ -84,34 +84,34 @@ async fn main() -> Result<()> {
     // PostgreSQL exports (full and minimal versions)
     info!("Streaming postcode data to PostgreSQL file (full version)...");
     let pg_full_path = PathBuf::from(&cli.output_dir).join("postcode_pgsql_full.sql");
-    crawler.parse_and_export_postgresql_incremental(&pg_full_path).await?;
+    crawler.parse_and_export_postgresql_incremental(&pg_full_path, false).await?;
     info!("PostgreSQL full dump created: {}", pg_full_path.display());
 
     info!("Streaming postcode data to PostgreSQL file (minimal version)...");
     let pg_minimal_path = PathBuf::from(&cli.output_dir).join("postcode_pgsql_minimal.sql");
-    crawler.export_postgresql_minimal(&pg_minimal_path).await?;
+    crawler.parse_and_export_postgresql_incremental(&pg_minimal_path, true).await?;
     info!("PostgreSQL minimal dump created: {}", pg_minimal_path.display());
     
     // MySQL exports (full and minimal versions)
     info!("Streaming postcode data to MySQL file (full version)...");
     let mysql_full_path = PathBuf::from(&cli.output_dir).join("postcode_mysql_full.sql");
-    crawler.parse_and_export_mysql_incremental(&mysql_full_path).await?;
+    crawler.parse_and_export_mysql_incremental(&mysql_full_path, false).await?;
     info!("MySQL full dump created: {}", mysql_full_path.display());
 
     info!("Streaming postcode data to MySQL file (minimal version)...");
     let mysql_minimal_path = PathBuf::from(&cli.output_dir).join("postcode_mysql_minimal.sql");
-    crawler.export_mysql_minimal(&mysql_minimal_path).await?;
+    crawler.parse_and_export_mysql_incremental(&mysql_minimal_path, true).await?;
     info!("MySQL minimal dump created: {}", mysql_minimal_path.display());
     
     // SQLite exports (full and minimal versions)
     info!("Streaming postcode data to SQLite file (full version)...");
     let sqlite_full_path = PathBuf::from(&cli.output_dir).join("postcode_sqlite_full.db");
-    crawler.parse_and_export_sqlite_incremental(&sqlite_full_path).await?;
+    crawler.parse_and_export_sqlite_incremental(&sqlite_full_path, false).await?;
     info!("SQLite full database created: {}", sqlite_full_path.display());
 
     info!("Streaming postcode data to SQLite file (minimal version)...");
     let sqlite_minimal_path = PathBuf::from(&cli.output_dir).join("postcode_sqlite_minimal.db");
-    crawler.export_sqlite_minimal(&sqlite_minimal_path).await?;
+    crawler.parse_and_export_sqlite_incremental(&sqlite_minimal_path, true).await?;
     info!("SQLite minimal database created: {}", sqlite_minimal_path.display());
     
     if !cli.keep_files {
