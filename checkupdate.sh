@@ -64,6 +64,16 @@ if [ -f "$EXPORT_DIR/postcode_sqlite.db" ]; then
     echo "Created: postcode_sqlite.db.gz"
 fi
 
+# Remove previous release (we only keep the latest)
+echo "Checking for previous releases..."
+PREV_RELEASE=$(gh release list --repo "$REPO" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
+if [ -n "$PREV_RELEASE" ]; then
+    echo "Deleting previous release: $PREV_RELEASE"
+    gh release delete "$PREV_RELEASE" --repo "$REPO" --yes 2>/dev/null || echo "Could not delete previous release"
+else
+    echo "No previous release found"
+fi
+
 # Create release
 echo "Creating GitHub release..."
 RELEASE_TAG="data-$(date +%Y%m%d-%H%M%S)"
@@ -75,9 +85,11 @@ gh release create "$RELEASE_TAG" \
     --notes "Updated Korean postcode data as of $(date '+%Y-%m-%d')
 
 Files included:
-- postcode_pg.sql.gz - PostgreSQL dump
-- postcode_mysql.sql.gz - MySQL dump
-- postcode_sqlite.db.gz - SQLite database" \
+- postcode_pg.sql.gz - PostgreSQL dump (~43 MB)
+- postcode_mysql.sql.gz - MySQL dump (~43 MB)
+- postcode_sqlite.db.gz - SQLite database (~55 MB)
+
+Note: Only the latest release is kept. Historical data is not retained." \
     "$EXPORT_DIR/postcode_pg.sql.gz" \
     "$EXPORT_DIR/postcode_mysql.sql.gz" \
     "$EXPORT_DIR/postcode_sqlite.db.gz"
