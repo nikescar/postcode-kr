@@ -68,11 +68,11 @@ sudo pacman -S unarchiver
 
 ## Database Schema
 
-The generated databases follow a hierarchical structure reflecting Korean administrative divisions:
+The generated databases follow a hierarchical structure reflecting Korean administrative divisions. **Note:** PostgreSQL and MySQL use normalized schema, while SQLite uses dynamic table names.
 
-### Table Structure Overview
+### PostgreSQL & MySQL Schema (Normalized)
 
-The schema uses a normalized structure with separate tables for each administrative level:
+PostgreSQL and MySQL exports use a normalized structure with separate tables for each administrative level:
 
 ```
 pcode (states/provinces)
@@ -83,9 +83,9 @@ pcode (states/provinces)
 │   └── pcode_building (buildings)
 ```
 
-### Detailed Table Schemas
+#### Table Schemas
 
-#### 1. States Table: `pcode`
+**1. States Table: `pcode`**
 ```sql
 CREATE TABLE pcode (
     state_no INTEGER PRIMARY KEY,
@@ -95,7 +95,7 @@ CREATE TABLE pcode (
 ```
 **Example:** `(11, '서울특별시', 'Seoul')`
 
-#### 2. Cities Table: `pcode_city`
+**2. Cities Table: `pcode_city`**
 ```sql
 CREATE TABLE pcode_city (
     city_no INTEGER PRIMARY KEY,
@@ -107,7 +107,7 @@ CREATE TABLE pcode_city (
 ```
 **Example:** `(110, 11, '종로구', 'Jongno-gu')`
 
-#### 3. Districts Table: `pcode_district`
+**3. Districts Table: `pcode_district`**
 ```sql
 CREATE TABLE pcode_district (
     district_no INTEGER PRIMARY KEY,
@@ -119,7 +119,7 @@ CREATE TABLE pcode_district (
 ```
 **Example:** `(51, 110, '청운동', 'Cheongun-dong')`
 
-#### 4. Streets Table: `pcode_street`
+**4. Streets Table: `pcode_street`**
 ```sql
 CREATE TABLE pcode_street (
     street_no VARCHAR(255) PRIMARY KEY,
@@ -130,7 +130,7 @@ CREATE TABLE pcode_street (
 ```
 **Example:** `('1114010100', '1114010100', '사직로', 'Sajik-ro')`
 
-#### 5. Addresses Table: `pcode_address`
+**5. Addresses Table: `pcode_address`**
 ```sql
 CREATE TABLE pcode_address (
     postcode VARCHAR(10) PRIMARY KEY,
@@ -141,7 +141,7 @@ CREATE TABLE pcode_address (
 ```
 **Example:** `('03044', '1114010100', '청운동', 'Cheongun-dong')`
 
-#### 6. Buildings Table: `pcode_building`
+**6. Buildings Table: `pcode_building`**
 ```sql
 CREATE TABLE pcode_building (
     building_id INTEGER AUTO_INCREMENT PRIMARY KEY,
@@ -153,32 +153,9 @@ CREATE TABLE pcode_building (
 ```
 **Example:** `(1, '03044', '종로구청', 'Jongno-gu Office')`
 
-### Code Parsing Standards
+#### Comprehensive View: `v_address_full`
 
-The crawler parses embedded codes according to Korean address standards:
-
-- **Street Code (도로명코드)**: State (2) + City (3) + Hierarchy (1) + Street Order (6)
-  - Example: `1114010100` = Seoul (11) + Jongno-gu (140) + Hierarchy (1) + Street (0100)
-  
-- **District Code (법정동코드)**: State (2) + City (3) + District (2) + Ri (3)
-  - Example: `1114010100` = Seoul (11) + Jongno-gu (140) + Cheongun-dong (10) + Ri (100)
-  
-- **Building Code (건물관리번호)**: State (2) + City (3) + District (2) + Sub (1) + Ri (2) + Mountain (1) + Lot Main (4) + Lot Sub (4) + Building Serial (6)
-  - Example: Full 25-digit code identifying unique building location
-
-### Data Integrity
-
-- **Primary Keys**: Ensure uniqueness at each level
-- **Foreign Keys**: Maintain referential integrity between tables
-- **Deduplication**: Automatic removal of duplicate entries during incremental processing
-- **Conflict Resolution**: 
-  - PostgreSQL: `ON CONFLICT DO NOTHING`
-  - MySQL: `INSERT IGNORE`
-  - SQLite: `INSERT OR REPLACE`
-
-### Comprehensive View: `v_address_full`
-
-For easier querying, a view is automatically created that joins all tables:
+For easier querying, PostgreSQL and MySQL exports include a view that joins all tables:
 
 ```sql
 CREATE VIEW v_address_full AS
@@ -210,6 +187,54 @@ SELECT building_name, street_address, postcode
 FROM v_address_full 
 WHERE city = '종로구';
 ```
+
+### SQLite Schema (Dynamic Table Names)
+
+SQLite exports use dynamic table names based on geographic codes instead of normalized tables:
+
+**States Table: `pcode`**
+- Same structure as PostgreSQL/MySQL
+- Contains state/province information
+
+**Dynamic Tables:**
+- `pcode_{state_no}{city_no}S` - Streets (e.g., `pcode_11110S` for Seoul Jongno streets)
+- `pcode_{state_no}{city_no}A` - Addresses (e.g., `pcode_11110A` for Seoul Jongno addresses)
+- `pcode_{state_no}{city_no}{district_no}` - Buildings (e.g., `pcode_1111010` for Cheongun-dong buildings)
+
+**Example tables in SQLite:**
+```
+pcode            -- States/provinces (normalized)
+pcode_11110S     -- Streets in Seoul Jongno
+pcode_11110A     -- Addresses in Seoul Jongno  
+pcode_1111010    -- Buildings in Cheongun-dong
+pcode_1111011    -- Buildings in Hyoja-dong
+...
+```
+
+This structure reduces the number of joins needed but creates many tables.
+
+### Code Parsing Standards
+
+The crawler parses embedded codes according to Korean address standards:
+
+- **Street Code (도로명코드)**: State (2) + City (3) + Hierarchy (1) + Street Order (6)
+  - Example: `1114010100` = Seoul (11) + Jongno-gu (140) + Hierarchy (1) + Street (0100)
+  
+- **District Code (법정동코드)**: State (2) + City (3) + District (2) + Ri (3)
+  - Example: `1114010100` = Seoul (11) + Jongno-gu (140) + Cheongun-dong (10) + Ri (100)
+  
+- **Building Code (건물관리번호)**: State (2) + City (3) + District (2) + Sub (1) + Ri (2) + Mountain (1) + Lot Main (4) + Lot Sub (4) + Building Serial (6)
+  - Example: Full 25-digit code identifying unique building location
+
+### Data Integrity
+
+- **Primary Keys**: Ensure uniqueness at each level
+- **Foreign Keys**: Maintain referential integrity between tables (PostgreSQL/MySQL only)
+- **Deduplication**: Automatic removal of duplicate entries during incremental processing
+- **Conflict Resolution**: 
+  - PostgreSQL: `ON CONFLICT DO NOTHING`
+  - MySQL: `INSERT IGNORE`
+  - SQLite: `INSERT OR REPLACE`
 
 **Performance:** Indexes are created on `postcode` columns for faster lookups.
 
