@@ -10,6 +10,8 @@ jobs:
   build-release:
     name: Build and Release
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     strategy:
       matrix:
         include:
@@ -39,11 +41,9 @@ jobs:
           cp target/${{ matrix.target }}/release/postcode_crawl postcode_crawl-${{ matrix.target }}
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           files: postcode_crawl-${{ matrix.target }}
           name: postcode_crawl ${{ github.ref_name }}
           generate_release_notes: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          make_latest: true
