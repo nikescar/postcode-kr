@@ -434,9 +434,11 @@ impl MySQLExporter {
         sql.push_str("DROP TABLE IF EXISTS `pcode`;\n");
         sql.push_str("CREATE TABLE `pcode` (\n");
         sql.push_str("    `state_no` INT PRIMARY KEY,\n");
-        sql.push_str("    `state` VARCHAR(255) NOT NULL,\n");
-        sql.push_str("    `state_en` VARCHAR(255) NOT NULL\n");
-        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+        sql.push_str("    `state` VARCHAR(255) NOT NULL");
+        if !minimal {
+            sql.push_str(",\n    `state_en` VARCHAR(255) NOT NULL");
+        }
+        sql.push_str("\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
         
         // Insert state data
         let limited_states: Vec<_> = if limit_per_table > 0 {
@@ -446,12 +448,20 @@ impl MySQLExporter {
         };
         
         for state in limited_states {
-            sql.push_str(&format!(
-                "INSERT INTO `pcode` (`state_no`, `state`, `state_en`) VALUES ({}, '{}', '{}');\n",
-                state.state_no, 
-                state.state.replace("'", "\\'"), 
-                state.state_en.replace("'", "\\'")
-            ));
+            if minimal {
+                sql.push_str(&format!(
+                    "INSERT INTO `pcode` (`state_no`, `state`) VALUES ({}, '{}');\n",
+                    state.state_no,
+                    state.state.replace("'", "\\'")
+                ));
+            } else {
+                sql.push_str(&format!(
+                    "INSERT INTO `pcode` (`state_no`, `state`, `state_en`) VALUES ({}, '{}', '{}');\n",
+                    state.state_no,
+                    state.state.replace("'", "\\'"),
+                    state.state_en.replace("'", "\\'")
+                ));
+            }
         }
         sql.push_str("\n");
         
@@ -461,9 +471,11 @@ impl MySQLExporter {
             sql.push_str(&format!("DROP TABLE IF EXISTS {};\n", table_name));
             sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
             sql.push_str("    `city_no` INT PRIMARY KEY,\n");
-            sql.push_str("    `city` VARCHAR(255) NOT NULL,\n");
-            sql.push_str("    `city_en` VARCHAR(255) NOT NULL\n");
-            sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+            sql.push_str("    `city` VARCHAR(255) NOT NULL");
+            if !minimal {
+                sql.push_str(",\n    `city_en` VARCHAR(255) NOT NULL");
+            }
+            sql.push_str("\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
             
             // Insert city data for this state
             let cities_for_state: Vec<_> = data.cities.iter()
@@ -477,13 +489,22 @@ impl MySQLExporter {
             };
             
             for ((_, _city_no), city) in limited_cities {
-                sql.push_str(&format!(
-                    "INSERT INTO {} (`city_no`, `city`, `city_en`) VALUES ({}, '{}', '{}');\n",
-                    table_name,
-                    city.city_no,
-                    city.city.replace("'", "\\'"),
-                    city.city_en.replace("'", "\\'")
-                ));
+                if minimal {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (`city_no`, `city`) VALUES ({}, '{}');\n",
+                        table_name,
+                        city.city_no,
+                        city.city.replace("'", "\\'")
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (`city_no`, `city`, `city_en`) VALUES ({}, '{}', '{}');\n",
+                        table_name,
+                        city.city_no,
+                        city.city.replace("'", "\\'"),
+                        city.city_en.replace("'", "\\'")
+                    ));
+                }
             }
             sql.push_str("\n");
         }
@@ -496,9 +517,11 @@ impl MySQLExporter {
                 sql.push_str(&format!("DROP TABLE IF EXISTS {};\n", table_name));
                 sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
                 sql.push_str("    `district_no` INT PRIMARY KEY,\n");
-                sql.push_str("    `district` VARCHAR(255) NOT NULL,\n");
-                sql.push_str("    `district_en` VARCHAR(255) NOT NULL\n");
-                sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+                sql.push_str("    `district` VARCHAR(255) NOT NULL");
+                if !minimal {
+                    sql.push_str(",\n    `district_en` VARCHAR(255) NOT NULL");
+                }
+                sql.push_str("\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
                 created_district_tables.insert(table_name.clone());
             }
         }
@@ -506,13 +529,22 @@ impl MySQLExporter {
         // Insert district data
         for ((state_no, city_no, _district_no), district) in &data.districts {
             let table_name = format!("`pcode_{:02}{:03}`", state_no, city_no);
-            sql.push_str(&format!(
-                "INSERT INTO {} (`district_no`, `district`, `district_en`) VALUES ({}, '{}', '{}');\n",
-                table_name,
-                district.district_no,
-                district.district.replace("'", "\\'"),
-                district.district_en.replace("'", "\\'")
-            ));
+            if minimal {
+                sql.push_str(&format!(
+                    "INSERT INTO {} (`district_no`, `district`) VALUES ({}, '{}');\n",
+                    table_name,
+                    district.district_no,
+                    district.district.replace("'", "\\'")
+                ));
+            } else {
+                sql.push_str(&format!(
+                    "INSERT INTO {} (`district_no`, `district`, `district_en`) VALUES ({}, '{}', '{}');\n",
+                    table_name,
+                    district.district_no,
+                    district.district.replace("'", "\\'"),
+                    district.district_en.replace("'", "\\'")
+                ));
+            }
         }
         sql.push_str("\n");
         
@@ -528,9 +560,11 @@ impl MySQLExporter {
                     sql.push_str(&format!("DROP TABLE IF EXISTS {};\n", table_name));
                     sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
                     sql.push_str("    `street_code` VARCHAR(255) PRIMARY KEY,\n");
-                    sql.push_str("    `street` VARCHAR(255) NOT NULL,\n");
-                    sql.push_str("    `street_en` VARCHAR(255) NOT NULL,\n");
-                    sql.push_str("    `postcode` VARCHAR(10) NOT NULL,\n");
+                    sql.push_str("    `street` VARCHAR(255) NOT NULL");
+                    if !minimal {
+                        sql.push_str(",\n    `street_en` VARCHAR(255) NOT NULL");
+                    }
+                    sql.push_str(",\n    `postcode` VARCHAR(10) NOT NULL,\n");
                     sql.push_str("    `district_code` VARCHAR(255) NOT NULL\n");
                     sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
                     created_street_tables.insert(table_name.clone());
@@ -544,16 +578,27 @@ impl MySQLExporter {
                 let state_no = &street.street_code[0..2];
                 let city_no = &street.street_code[2..5];
                 let table_name = format!("`pcode_{}{}S`", state_no, city_no);
-                
-                sql.push_str(&format!(
-                    "INSERT INTO {} (`street_code`, `street`, `street_en`, `postcode`, `district_code`) VALUES ('{}', '{}', '{}', '{}', '{}');\n",
-                    table_name,
-                    street.street_code,
-                    street.street.replace("'", "\\'"),
-                    street.street_en.replace("'", "\\'"),
-                    street.postcode,
-                    street.district_code
-                ));
+
+                if minimal {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (`street_code`, `street`, `postcode`, `district_code`) VALUES ('{}', '{}', '{}', '{}');\n",
+                        table_name,
+                        street.street_code,
+                        street.street.replace("'", "\\'"),
+                        street.postcode,
+                        street.district_code
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (`street_code`, `street`, `street_en`, `postcode`, `district_code`) VALUES ('{}', '{}', '{}', '{}', '{}');\n",
+                        table_name,
+                        street.street_code,
+                        street.street.replace("'", "\\'"),
+                        street.street_en.replace("'", "\\'"),
+                        street.postcode,
+                        street.district_code
+                    ));
+                }
             }
         }
         sql.push_str("\n");
@@ -619,14 +664,18 @@ impl MySQLExporter {
                         sql.push_str("    `building_code` VARCHAR(255),\n");
                         sql.push_str("    `building_name` VARCHAR(255),\n");
                         sql.push_str("    `mountain` VARCHAR(10),\n");
-                        sql.push_str("    `ground_main` VARCHAR(255),\n");
-                        sql.push_str("    `district_order` VARCHAR(255),\n");
-                        sql.push_str("    `ground_sub` VARCHAR(255),\n");
-                        sql.push_str("    `street_code_state_no` VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(`street_code`, 1, 2)) STORED,\n");
-                        sql.push_str("    `street_code_city_no` VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(`street_code`, 3, 3)) STORED,\n");
-                        sql.push_str("    `building_code_state_no` VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(`building_code`, 1, 2)) STORED,\n");
-                        sql.push_str("    `building_code_city_no` VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(`building_code`, 3, 3)) STORED\n");
-                        sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
+                        sql.push_str("    `ground_main` VARCHAR(255)");
+                        if !minimal {
+                            sql.push_str(",\n    `district_order` VARCHAR(255)");
+                        }
+                        sql.push_str(",\n    `ground_sub` VARCHAR(255)");
+                        if !minimal {
+                            sql.push_str(",\n    `street_code_state_no` VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(`street_code`, 1, 2)) STORED");
+                            sql.push_str(",\n    `street_code_city_no` VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(`street_code`, 3, 3)) STORED");
+                            sql.push_str(",\n    `building_code_state_no` VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(`building_code`, 1, 2)) STORED");
+                            sql.push_str(",\n    `building_code_city_no` VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(`building_code`, 3, 3)) STORED");
+                        }
+                        sql.push_str("\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
                         created_building_tables.insert(table_name.clone());
                     }
                 }
@@ -643,19 +692,34 @@ impl MySQLExporter {
                     let table_name = format!("`pcode_{}{}{}`", state_no, city_no, district_no);
                     
                     for building in buildings {
-                        sql.push_str(&format!(
-                            "INSERT INTO {} (`street_code`, `building_main`, `building_sub`, `building_code`, `building_name`, `mountain`, `ground_main`, `district_order`, `ground_sub`) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
-                            table_name,
-                            building.street_code,
-                            building.building_main.replace("'", "\\'"),
-                            building.building_sub.replace("'", "\\'"),
-                            building.building_code,
-                            building.building_name.replace("'", "\\'"),
-                            building.mountain,
-                            building.ground_main.replace("'", "\\'"),
-                            building.district_order.replace("'", "\\'"),
-                            building.ground_sub.replace("'", "\\'")
-                        ));
+                        if minimal {
+                            sql.push_str(&format!(
+                                "INSERT INTO {} (`street_code`, `building_main`, `building_sub`, `building_code`, `building_name`, `mountain`, `ground_main`, `ground_sub`) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
+                                table_name,
+                                building.street_code,
+                                building.building_main.replace("'", "\\'"),
+                                building.building_sub.replace("'", "\\'"),
+                                building.building_code,
+                                building.building_name.replace("'", "\\'"),
+                                building.mountain,
+                                building.ground_main.replace("'", "\\'"),
+                                building.ground_sub.replace("'", "\\'")
+                            ));
+                        } else {
+                            sql.push_str(&format!(
+                                "INSERT INTO {} (`street_code`, `building_main`, `building_sub`, `building_code`, `building_name`, `mountain`, `ground_main`, `district_order`, `ground_sub`) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
+                                table_name,
+                                building.street_code,
+                                building.building_main.replace("'", "\\'"),
+                                building.building_sub.replace("'", "\\'"),
+                                building.building_code,
+                                building.building_name.replace("'", "\\'"),
+                                building.mountain,
+                                building.ground_main.replace("'", "\\'"),
+                                building.district_order.replace("'", "\\'"),
+                                building.ground_sub.replace("'", "\\'")
+                            ));
+                        }
                     }
                 }
             }
