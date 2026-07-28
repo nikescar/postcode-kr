@@ -537,8 +537,8 @@ impl PostcodeCrawler {
         // Debug: Log the length of generated SQL
         info!("Generated {} characters of PostgreSQL SQL for appending", data_sql.len());
         if data_sql.len() > 0 {
-            info!("SQL preview (first 200 chars): {}", 
-                if data_sql.len() > 200 { &data_sql[..200] } else { &data_sql });
+            let preview: String = data_sql.chars().take(200).collect();
+            info!("SQL preview (first 200 chars): {}", preview);
         }
         
         if !data_sql.trim().is_empty() {
