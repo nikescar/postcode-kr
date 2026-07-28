@@ -94,16 +94,40 @@ impl PostcodeCrawler {
             }
         }
 
-        info!("Extracting with unar...");
-        
-        let output = Command::new("unar")
+        // Try unar first, fall back to unrar for OpenBSD
+        let extraction_result = Command::new("unar")
             .args(&["-o", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
-            .output()
-            .context("Failed to run unar command")?;
+            .output();
+
+        let output = match extraction_result {
+            Ok(output) if output.status.success() => {
+                info!("Extraction completed with unar");
+                return Ok(());
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                info!("unar failed ({}), trying unrar...", stderr);
+
+                // Try unrar as fallback
+                Command::new("unrar")
+                    .args(&["x", "-y", zip_path.to_str().unwrap(), self.work_dir.to_str().unwrap()])
+                    .output()
+                    .context("Failed to run unrar command")?
+            }
+            Err(_) => {
+                info!("unar not found, trying unrar...");
+
+                // Try unrar as fallback
+                Command::new("unrar")
+                    .args(&["x", "-y", zip_path.to_str().unwrap(), self.work_dir.to_str().unwrap()])
+                    .output()
+                    .context("Failed to run unrar command")?
+            }
+        };
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow::anyhow!("unar failed: {}", stderr));
+            return Err(anyhow::anyhow!("Extraction failed: {}", stderr));
         }
 
         info!("Extraction completed");
