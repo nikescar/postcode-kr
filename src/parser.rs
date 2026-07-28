@@ -164,9 +164,9 @@ impl StreamingParser {
                                         parsed_lines.push(parsed_line);
                                     },
                                     Err(e) => {
-                                        warn!("Worker {} error parsing line {}: {} - Line content: {}", 
-                                              worker_id, line_idx, e, 
-                                              if line.len() > 100 { &line[..100] } else { line });
+                                        let preview: String = line.chars().take(100).collect();
+                                        warn!("Worker {} error parsing line {}: {} - Line content: {}",
+                                              worker_id, line_idx, e, preview);
                                     }
                                 }
                             }
