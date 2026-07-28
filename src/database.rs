@@ -884,6 +884,62 @@ impl DatabaseExporter for SQLiteExporter {
             }).await??;
         }
 
+        // Create comprehensive view joining all tables
+        {
+            let pool_clone = pool.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let conn = pool_clone.get().context("Failed to get connection from pool")?;
+
+                // Drop view if exists
+                conn.execute("DROP VIEW IF EXISTS v_address_full", [])
+                    .context("Failed to drop view")?;
+
+                // Create view joining all tables
+                conn.execute(
+                    "CREATE VIEW v_address_full AS
+                    SELECT
+                        s.state_no,
+                        s.state,
+                        s.state_en,
+                        c.city_no,
+                        c.city,
+                        c.city_en,
+                        d.district_no,
+                        d.district,
+                        d.district_en,
+                        st.street_no,
+                        st.street,
+                        st.street_en,
+                        a.postcode,
+                        a.street_address,
+                        a.street_address_en,
+                        b.building_id,
+                        b.building_name,
+                        b.building_name_en
+                    FROM pcode s
+                    LEFT JOIN pcode_city c ON s.state_no = c.state_no
+                    LEFT JOIN pcode_district d ON c.city_no = d.city_no
+                    LEFT JOIN pcode_street st ON d.district_no = st.district_no
+                    LEFT JOIN pcode_address a ON st.street_no = a.street_no
+                    LEFT JOIN pcode_building b ON a.postcode = b.postcode",
+                    [],
+                ).context("Failed to create view")?;
+
+                // Create indexes for faster lookups
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_address_postcode ON pcode_address(postcode)",
+                    [],
+                ).context("Failed to create index on pcode_address")?;
+
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_building_postcode ON pcode_building(postcode)",
+                    [],
+                ).context("Failed to create index on pcode_building")?;
+
+                Ok(())
+            }).await??;
+        }
+
         info!("SQLite database created");
         Ok(())
     }

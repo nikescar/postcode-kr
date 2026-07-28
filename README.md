@@ -176,6 +176,43 @@ The crawler parses embedded codes according to Korean address standards:
   - MySQL: `INSERT IGNORE`
   - SQLite: `INSERT OR REPLACE`
 
+### Comprehensive View: `v_address_full`
+
+For easier querying, a view is automatically created that joins all tables:
+
+```sql
+CREATE VIEW v_address_full AS
+SELECT 
+    s.state_no, s.state, s.state_en,
+    c.city_no, c.city, c.city_en,
+    d.district_no, d.district, d.district_en,
+    st.street_no, st.street, st.street_en,
+    a.postcode, a.street_address, a.street_address_en,
+    b.building_id, b.building_name, b.building_name_en
+FROM pcode s
+LEFT JOIN pcode_city c ON s.state_no = c.state_no
+LEFT JOIN pcode_district d ON c.city_no = d.city_no
+LEFT JOIN pcode_street st ON d.district_no = st.district_no
+LEFT JOIN pcode_address a ON st.street_no = a.street_no
+LEFT JOIN pcode_building b ON a.postcode = b.postcode;
+```
+
+**Usage Example:**
+```sql
+-- Find all addresses in Seoul (state_no = 11)
+SELECT * FROM v_address_full WHERE state_no = 11;
+
+-- Search by postcode
+SELECT * FROM v_address_full WHERE postcode = '03044';
+
+-- Find buildings in a specific city
+SELECT building_name, street_address, postcode 
+FROM v_address_full 
+WHERE city = '종로구';
+```
+
+**Performance:** Indexes are created on `postcode` columns for faster lookups.
+
 ## Data Source
 
 Data is sourced from the official Korea Post website:

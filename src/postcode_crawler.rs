@@ -524,7 +524,41 @@ impl PostcodeCrawler {
         sql.push_str("    building_name VARCHAR(255) NOT NULL,\n");
         sql.push_str("    building_name_en VARCHAR(255) NOT NULL\n");
         sql.push_str(");\n\n");
-        
+
+        // Create comprehensive view joining all tables
+        sql.push_str("-- Create view for complete address information\n");
+        sql.push_str("DROP VIEW IF EXISTS v_address_full CASCADE;\n");
+        sql.push_str("CREATE VIEW v_address_full AS\n");
+        sql.push_str("SELECT \n");
+        sql.push_str("    s.state_no,\n");
+        sql.push_str("    s.state,\n");
+        sql.push_str("    s.state_en,\n");
+        sql.push_str("    c.city_no,\n");
+        sql.push_str("    c.city,\n");
+        sql.push_str("    c.city_en,\n");
+        sql.push_str("    d.district_no,\n");
+        sql.push_str("    d.district,\n");
+        sql.push_str("    d.district_en,\n");
+        sql.push_str("    st.street_no,\n");
+        sql.push_str("    st.street,\n");
+        sql.push_str("    st.street_en,\n");
+        sql.push_str("    a.postcode,\n");
+        sql.push_str("    a.street_address,\n");
+        sql.push_str("    a.street_address_en,\n");
+        sql.push_str("    b.building_id,\n");
+        sql.push_str("    b.building_name,\n");
+        sql.push_str("    b.building_name_en\n");
+        sql.push_str("FROM pcode s\n");
+        sql.push_str("LEFT JOIN pcode_city c ON s.state_no = c.state_no\n");
+        sql.push_str("LEFT JOIN pcode_district d ON c.city_no = d.city_no\n");
+        sql.push_str("LEFT JOIN pcode_street st ON d.district_no = st.district_no\n");
+        sql.push_str("LEFT JOIN pcode_address a ON st.street_no = a.street_no\n");
+        sql.push_str("LEFT JOIN pcode_building b ON a.postcode = b.postcode;\n\n");
+
+        sql.push_str("-- Create index on postcode for faster lookups\n");
+        sql.push_str("CREATE INDEX IF NOT EXISTS idx_address_postcode ON pcode_address(postcode);\n");
+        sql.push_str("CREATE INDEX IF NOT EXISTS idx_building_postcode ON pcode_building(postcode);\n\n");
+
         sql
     }
 
@@ -589,9 +623,43 @@ impl PostcodeCrawler {
         sql.push_str("    building_name_en VARCHAR(255) NOT NULL,\n");
         sql.push_str("    FOREIGN KEY (postcode) REFERENCES pcode_address(postcode)\n");
         sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
-        
+
+        // Create comprehensive view joining all tables
+        sql.push_str("-- Create view for complete address information\n");
+        sql.push_str("DROP VIEW IF EXISTS v_address_full;\n");
+        sql.push_str("CREATE VIEW v_address_full AS\n");
+        sql.push_str("SELECT \n");
+        sql.push_str("    s.state_no,\n");
+        sql.push_str("    s.state,\n");
+        sql.push_str("    s.state_en,\n");
+        sql.push_str("    c.city_no,\n");
+        sql.push_str("    c.city,\n");
+        sql.push_str("    c.city_en,\n");
+        sql.push_str("    d.district_no,\n");
+        sql.push_str("    d.district,\n");
+        sql.push_str("    d.district_en,\n");
+        sql.push_str("    st.street_no,\n");
+        sql.push_str("    st.street,\n");
+        sql.push_str("    st.street_en,\n");
+        sql.push_str("    a.postcode,\n");
+        sql.push_str("    a.street_address,\n");
+        sql.push_str("    a.street_address_en,\n");
+        sql.push_str("    b.building_id,\n");
+        sql.push_str("    b.building_name,\n");
+        sql.push_str("    b.building_name_en\n");
+        sql.push_str("FROM pcode s\n");
+        sql.push_str("LEFT JOIN pcode_city c ON s.state_no = c.state_no\n");
+        sql.push_str("LEFT JOIN pcode_district d ON c.city_no = d.city_no\n");
+        sql.push_str("LEFT JOIN pcode_street st ON d.district_no = st.district_no\n");
+        sql.push_str("LEFT JOIN pcode_address a ON st.street_no = a.street_no\n");
+        sql.push_str("LEFT JOIN pcode_building b ON a.postcode = b.postcode;\n\n");
+
+        sql.push_str("-- Create indexes for faster lookups\n");
+        sql.push_str("CREATE INDEX idx_address_postcode ON pcode_address(postcode);\n");
+        sql.push_str("CREATE INDEX idx_building_postcode ON pcode_building(postcode);\n\n");
+
         sql.push_str("SET FOREIGN_KEY_CHECKS = 1;\n\n");
-        
+
         sql
     }
 
