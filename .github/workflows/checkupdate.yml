@@ -13,12 +13,7 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
-      
-    - name: Install unar package
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y unar
-        
+
     - name: Create work directory
       run: mkdir -p ./work
       
@@ -29,7 +24,13 @@ jobs:
         cd ./work
         tar -xzf html-table-csv-converter.tar.gz
         chmod +x html-table-csv-converter
-        
+
+    - name: Download postcode_crawl binary
+      run: |
+        wget -O ./work/postcode_crawl \
+          https://github.com/${{ github.repository }}/releases/latest/download/postcode_crawl-x86_64-unknown-linux-musl
+        chmod +x ./work/postcode_crawl
+
     - name: Check for updates
       run: |
         ./work/html-table-csv-converter https://www.epost.go.kr/search/zipcode/areacdAddressDown.jsp > .lastcheck_new
@@ -51,19 +52,7 @@ jobs:
           echo "changed=true" >> $GITHUB_OUTPUT
           mv .lastcheck_new .lastcheck
         fi
-        
-    - name: Setup Rust
-      if: steps.check_changes.outputs.changed == 'true'
-      uses: actions-rs/toolchain@v1
-      with:
-        toolchain: stable
-        profile: minimal
-        override: true
-        
-    - name: Build postcode crawler
-      if: steps.check_changes.outputs.changed == 'true'
-      run: cargo build --release --bin postcode_crawl
-      
+
     - name: Create exports directory
       if: steps.check_changes.outputs.changed == 'true'
       run: mkdir -p ./exports
@@ -71,7 +60,7 @@ jobs:
     - name: Run postcode crawler
       if: steps.check_changes.outputs.changed == 'true'
       run: |
-        RUST_LOG=info ./target/release/postcode_crawl --output-dir ./exports
+        RUST_LOG=info ./work/postcode_crawl --output-dir ./exports
         
     - name: Compress PostgreSQL dump
       if: steps.check_changes.outputs.changed == 'true'
