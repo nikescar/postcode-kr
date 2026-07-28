@@ -9,7 +9,9 @@ on:
 jobs:
   check-update:
     runs-on: ubuntu-latest
-    
+    permissions:
+      contents: write
+
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -88,55 +90,23 @@ jobs:
         
     - name: Create Release
       if: steps.check_changes.outputs.changed == 'true'
-      id: create_release
-      uses: actions/create-release@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: data-${{ github.run_number }}
-        release_name: Korean Postcode Data - ${{ github.run_number }}
+        name: Korean Postcode Data - ${{ github.run_number }}
         body: |
           Updated Korean postcode data as of $(date +%Y-%m-%d)
-          
+
           Files included:
           - postcode_pg.sql.gz - PostgreSQL dump
-          - postcode_mysql.sql.gz - MySQL dump  
+          - postcode_mysql.sql.gz - MySQL dump
           - postcode.db.gz - SQLite database
+        files: |
+          ./exports/postcode_pg.sql.gz
+          ./exports/postcode_mysql.sql.gz
+          ./exports/postcode.db.gz
         draft: false
         prerelease: false
-        
-    - name: Upload PostgreSQL Release Asset
-      if: steps.check_changes.outputs.changed == 'true'
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ./exports/postcode_pg.sql.gz
-        asset_name: postcode_pg.sql.gz
-        asset_content_type: application/gzip
-        
-    - name: Upload MySQL Release Asset
-      if: steps.check_changes.outputs.changed == 'true'
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ./exports/postcode_mysql.sql.gz
-        asset_name: postcode_mysql.sql.gz
-        asset_content_type: application/gzip
-        
-    - name: Upload SQLite Release Asset
-      if: steps.check_changes.outputs.changed == 'true'
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ./exports/postcode.db.gz
-        asset_name: postcode.db.gz
-        asset_content_type: application/gzip
         
     - name: Commit changes
       if: steps.check_changes.outputs.changed == 'true'
