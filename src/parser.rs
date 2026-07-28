@@ -219,8 +219,8 @@ impl StreamingParser {
                     
                     // Debug: Check for specific text
                     if line.contains("장군봉") {
-                        info!("Found target text '장군봉' in line: {}", 
-                              if line.len() > 200 { &line[..200] } else { &line });
+                        let preview: String = line.chars().take(200).collect();
+                        info!("Found target text '장군봉' in line: {}", preview);
                     }
                     
                     current_chunk.push(line);

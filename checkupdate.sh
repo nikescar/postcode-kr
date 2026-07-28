@@ -59,9 +59,9 @@ if [ -f "$EXPORT_DIR/postcode_mysql.sql" ]; then
     echo "Created: postcode_mysql.sql.gz"
 fi
 
-if [ -f "$EXPORT_DIR/postcode.db" ]; then
-    gzip -c "$EXPORT_DIR/postcode.db" > "$EXPORT_DIR/postcode.db.gz"
-    echo "Created: postcode.db.gz"
+if [ -f "$EXPORT_DIR/postcode_sqlite.db" ]; then
+    gzip -c "$EXPORT_DIR/postcode_sqlite.db" > "$EXPORT_DIR/postcode_sqlite.db.gz"
+    echo "Created: postcode_sqlite.db.gz"
 fi
 
 # Create release
@@ -77,10 +77,10 @@ gh release create "$RELEASE_TAG" \
 Files included:
 - postcode_pg.sql.gz - PostgreSQL dump
 - postcode_mysql.sql.gz - MySQL dump
-- postcode.db.gz - SQLite database" \
+- postcode_sqlite.db.gz - SQLite database" \
     "$EXPORT_DIR/postcode_pg.sql.gz" \
     "$EXPORT_DIR/postcode_mysql.sql.gz" \
-    "$EXPORT_DIR/postcode.db.gz"
+    "$EXPORT_DIR/postcode_sqlite.db.gz"
 
 echo "Release created: $RELEASE_TAG"
 
