@@ -48,6 +48,7 @@ pub struct AddressInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildingInfo {
+    pub postcode: String,
     pub street_code: String,
     pub building_main: String,
     pub building_sub: String,
@@ -539,6 +540,7 @@ impl StreamingParser {
         if building_state_no > 0 && building_city_no > 0 && building_district_no > 0 {
             let building_key = format!("{:02}{:03}{:02}", building_state_no, building_city_no, building_district_no);
             parsed.building = Some((building_key, BuildingInfo {
+                postcode: postcode.to_string(),
                 street_code: street_code.to_string(),
                 building_main: building_main.to_string(),
                 building_sub: building_sub.to_string(),

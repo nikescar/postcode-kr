@@ -2,18 +2,6 @@
 
 A Rust-based tool for downloading, parsing, and exporting Korean postcode data from the Korea Post website.
 
-## Features
-
-- Downloads the latest Korean postcode data from Korea Post (우정사업본부)
-- Parses Korean text files encoded in EUC-KR
-- Generates structured database exports in multiple formats:
-  - PostgreSQL SQL dump
-  - MySQL SQL dump  
-  - SQLite database
-- Automated daily updates via GitHub Actions
-- Hierarchical table structure following Korean administrative divisions
-- Intelligent deduplication eliminates redundant data across source files
-
 ## Performance & File Sizes
 
 The crawler uses incremental processing with intelligent deduplication to minimize output sizes. Both full and minimal schema versions are provided:

@@ -521,8 +521,16 @@ impl PostcodeCrawler {
         sql.push_str("CREATE TABLE pcode_building (\n");
         sql.push_str("    building_id SERIAL PRIMARY KEY,\n");
         sql.push_str("    postcode VARCHAR(10) REFERENCES pcode_address(postcode),\n");
+        sql.push_str("    street_code VARCHAR(255),\n");
+        sql.push_str("    building_main VARCHAR(255),\n");
+        sql.push_str("    building_sub VARCHAR(255),\n");
+        sql.push_str("    building_code VARCHAR(255) NOT NULL,\n");
         sql.push_str("    building_name VARCHAR(255) NOT NULL,\n");
-        sql.push_str("    building_name_en VARCHAR(255) NOT NULL\n");
+        sql.push_str("    building_name_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    mountain VARCHAR(255),\n");
+        sql.push_str("    ground_main VARCHAR(255),\n");
+        sql.push_str("    district_order VARCHAR(255),\n");
+        sql.push_str("    ground_sub VARCHAR(255)\n");
         sql.push_str(");\n\n");
 
         // Create comprehensive view joining all tables
@@ -546,8 +554,16 @@ impl PostcodeCrawler {
         sql.push_str("    a.street_address,\n");
         sql.push_str("    a.street_address_en,\n");
         sql.push_str("    b.building_id,\n");
+        sql.push_str("    b.street_code AS building_street_code,\n");
+        sql.push_str("    b.building_main,\n");
+        sql.push_str("    b.building_sub,\n");
+        sql.push_str("    b.building_code,\n");
         sql.push_str("    b.building_name,\n");
-        sql.push_str("    b.building_name_en\n");
+        sql.push_str("    b.building_name_en,\n");
+        sql.push_str("    b.mountain,\n");
+        sql.push_str("    b.ground_main,\n");
+        sql.push_str("    b.district_order,\n");
+        sql.push_str("    b.ground_sub\n");
         sql.push_str("FROM pcode s\n");
         sql.push_str("LEFT JOIN pcode_city c ON s.state_no = c.state_no\n");
         sql.push_str("LEFT JOIN pcode_district d ON c.city_no = d.city_no\n");
@@ -619,8 +635,16 @@ impl PostcodeCrawler {
         sql.push_str("CREATE TABLE pcode_building (\n");
         sql.push_str("    building_id INTEGER AUTO_INCREMENT PRIMARY KEY,\n");
         sql.push_str("    postcode VARCHAR(10),\n");
+        sql.push_str("    street_code VARCHAR(255),\n");
+        sql.push_str("    building_main VARCHAR(255),\n");
+        sql.push_str("    building_sub VARCHAR(255),\n");
+        sql.push_str("    building_code VARCHAR(255) NOT NULL,\n");
         sql.push_str("    building_name VARCHAR(255) NOT NULL,\n");
         sql.push_str("    building_name_en VARCHAR(255) NOT NULL,\n");
+        sql.push_str("    mountain VARCHAR(255),\n");
+        sql.push_str("    ground_main VARCHAR(255),\n");
+        sql.push_str("    district_order VARCHAR(255),\n");
+        sql.push_str("    ground_sub VARCHAR(255),\n");
         sql.push_str("    FOREIGN KEY (postcode) REFERENCES pcode_address(postcode)\n");
         sql.push_str(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n");
 
@@ -645,8 +669,16 @@ impl PostcodeCrawler {
         sql.push_str("    a.street_address,\n");
         sql.push_str("    a.street_address_en,\n");
         sql.push_str("    b.building_id,\n");
+        sql.push_str("    b.street_code AS building_street_code,\n");
+        sql.push_str("    b.building_main,\n");
+        sql.push_str("    b.building_sub,\n");
+        sql.push_str("    b.building_code,\n");
         sql.push_str("    b.building_name,\n");
-        sql.push_str("    b.building_name_en\n");
+        sql.push_str("    b.building_name_en,\n");
+        sql.push_str("    b.mountain,\n");
+        sql.push_str("    b.ground_main,\n");
+        sql.push_str("    b.district_order,\n");
+        sql.push_str("    b.ground_sub\n");
         sql.push_str("FROM pcode s\n");
         sql.push_str("LEFT JOIN pcode_city c ON s.state_no = c.state_no\n");
         sql.push_str("LEFT JOIN pcode_district d ON c.city_no = d.city_no\n");
@@ -898,20 +930,22 @@ impl PostcodeCrawler {
 
             for (postcode, buildings) in &data.buildings {
                 for building in buildings {
-                    // Use composite key: postcode + building_name (since that's what gets inserted)
-                    let building_key = format!("{}|{}", postcode, building.building_name);
+                    // Use composite key: postcode + building_code for uniqueness
+                    let building_key = format!("{}|{}", postcode, building.building_code);
                     if !self.exported_buildings.contains(&building_key) {
                         self.exported_buildings.insert(building_key);
-                        if minimal {
-                            building_values.push(format!("('{}', '{}')",
-                                postcode,
-                                building.building_name.replace("'", "''")));
-                        } else {
-                            building_values.push(format!("('{}', '{}', '{}')",
-                                postcode,
-                                building.building_name.replace("'", "''"),
-                                building.building_name.replace("'", "''")));
-                        }
+                        building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                            building.postcode.replace("'", "''"),
+                            building.street_code.replace("'", "''"),
+                            building.building_main.replace("'", "''"),
+                            building.building_sub.replace("'", "''"),
+                            building.building_code.replace("'", "''"),
+                            building.building_name.replace("'", "''"),
+                            building.building_name.replace("'", "''"),
+                            building.mountain.replace("'", "''"),
+                            building.ground_main.replace("'", "''"),
+                            building.district_order.replace("'", "''"),
+                            building.ground_sub.replace("'", "''")));
                         new_count += 1;
                     } else {
                         dup_count += 1;
@@ -921,13 +955,9 @@ impl PostcodeCrawler {
 
             if !building_values.is_empty() {
                 info!("Generating SQL for {} new buildings (skipping {} duplicates)", new_count, dup_count);
-                if minimal {
-                    sql.push_str("INSERT INTO pcode_building (postcode, building_name) VALUES\n");
-                } else {
-                    sql.push_str("INSERT INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
-                }
+                sql.push_str("INSERT INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
                 sql.push_str(&building_values.join(",\n"));
-                sql.push_str(";\n\n");
+                sql.push_str(" ON CONFLICT DO NOTHING;\n\n");
             } else if total_buildings > 0 {
                 info!("Skipping {} duplicate buildings", total_buildings);
             }
@@ -1073,34 +1103,32 @@ impl PostcodeCrawler {
             sql.push_str(";\n\n");
         }
 
-        // Insert buildings (with deduplication using postcode+building_name composite key)
+        // Insert buildings (with deduplication using postcode+building_code composite key)
         if !data.buildings.is_empty() {
             let mut building_values = Vec::new();
             for (postcode, buildings) in &data.buildings {
                 for building in buildings {
-                    // Use composite key: postcode + building_name (since that's what gets inserted)
-                    let building_key = format!("{}|{}", postcode, building.building_name);
+                    // Use composite key: postcode + building_code for uniqueness
+                    let building_key = format!("{}|{}", postcode, building.building_code);
                     if !self.exported_buildings.contains(&building_key) {
                         self.exported_buildings.insert(building_key);
-                        if minimal {
-                            building_values.push(format!("('{}', '{}')",
-                                postcode,
-                                building.building_name.replace("'", "''")));
-                        } else {
-                            building_values.push(format!("('{}', '{}', '{}')",
-                                postcode,
-                                building.building_name.replace("'", "''"),
-                                building.building_name.replace("'", "''")));
-                        }
+                        building_values.push(format!("('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')",
+                            building.postcode.replace("'", "''"),
+                            building.street_code.replace("'", "''"),
+                            building.building_main.replace("'", "''"),
+                            building.building_sub.replace("'", "''"),
+                            building.building_code.replace("'", "''"),
+                            building.building_name.replace("'", "''"),
+                            building.building_name.replace("'", "''"),
+                            building.mountain.replace("'", "''"),
+                            building.ground_main.replace("'", "''"),
+                            building.district_order.replace("'", "''"),
+                            building.ground_sub.replace("'", "''")));
                     }
                 }
             }
             if !building_values.is_empty() {
-                if minimal {
-                    sql.push_str("INSERT IGNORE INTO pcode_building (postcode, building_name) VALUES\n");
-                } else {
-                    sql.push_str("INSERT IGNORE INTO pcode_building (postcode, building_name, building_name_en) VALUES\n");
-                }
+                sql.push_str("INSERT IGNORE INTO pcode_building (postcode, street_code, building_main, building_sub, building_code, building_name, building_name_en, mountain, ground_main, district_order, ground_sub) VALUES\n");
                 sql.push_str(&building_values.join(",\n"));
                 sql.push_str(";\n\n");
             }
