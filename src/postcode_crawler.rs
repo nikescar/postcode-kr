@@ -202,7 +202,7 @@ impl PostcodeCrawler {
     pub async fn create_postgresql_dump(&self, data: &PostcodeData) -> Result<()> {
         let output_path = PathBuf::from(&self.output_dir).join("postcode_pg.sql");
         let exporter = PostgreSQLExporter::new();
-        exporter.export(data, &output_path).await?;
+        exporter.export(data, &output_path, false).await?;
         info!("PostgreSQL dump created: {}", output_path.display());
         Ok(())
     }
@@ -210,7 +210,7 @@ impl PostcodeCrawler {
     pub async fn create_mysql_dump(&self, data: &PostcodeData) -> Result<()> {
         let output_path = PathBuf::from(&self.output_dir).join("postcode_mysql.sql");
         let exporter = MySQLExporter::new();
-        exporter.export(data, &output_path).await?;
+        exporter.export(data, &output_path, false).await?;
         info!("MySQL dump created: {}", output_path.display());
         Ok(())
     }
@@ -218,7 +218,7 @@ impl PostcodeCrawler {
     pub async fn create_sqlite_database(&self, data: &PostcodeData) -> Result<()> {
         let output_path = PathBuf::from(&self.output_dir).join("postcode.db");
         let exporter = SQLiteExporter::new();
-        exporter.export(data, &output_path).await?;
+        exporter.export(data, &output_path, false).await?;
         info!("SQLite database created: {}", output_path.display());
         Ok(())
     }
@@ -428,7 +428,7 @@ impl PostcodeCrawler {
         
         // Initialize database with empty data (creates tables)
         let empty_data = PostcodeData::default();
-        exporter.export(&empty_data, db_path).await?;
+        exporter.export(&empty_data, db_path, false).await?;
 
         // Process each file and append to database
         for (index, file_path) in txt_files.iter().enumerate() {
@@ -1012,7 +1012,67 @@ impl PostcodeCrawler {
     async fn insert_sqlite_data_incremental(&self, exporter: &SQLiteExporter, db_path: &PathBuf, data: &PostcodeData) -> Result<()> {
         // For SQLite, we can use the existing export functionality with append mode
         // The SQLite exporter should handle inserting into existing database
-        exporter.export(data, db_path).await
+        exporter.export(data, db_path, false).await
+    }
+
+    /// Export minimal PostgreSQL dump (removes English columns and district_order)
+    pub async fn export_postgresql_minimal(&self, output_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
+
+        if let Some(first_file) = txt_files.first() {
+            let exporter = PostgreSQLExporter::new();
+            exporter.export_streaming(first_file, output_path, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Export minimal MySQL dump (removes English columns and district_order)
+    pub async fn export_mysql_minimal(&self, output_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
+
+        if let Some(first_file) = txt_files.first() {
+            let exporter = MySQLExporter::new();
+            exporter.export_streaming(first_file, output_path, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Export minimal SQLite database (removes district_order)
+    pub async fn export_sqlite_minimal(&self, output_path: &PathBuf) -> Result<()> {
+        let zipcode_dir = self.work_dir.join("zipcode_DB");
+        let mut txt_files = Vec::new();
+        let mut entries = fs::read_dir(&zipcode_dir).await?;
+
+        while let Some(entry) = entries.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("txt") {
+                txt_files.push(path);
+            }
+        }
+
+        if let Some(first_file) = txt_files.first() {
+            let exporter = SQLiteExporter::new();
+            exporter.export_streaming(first_file, output_path, true).await?;
+        }
+        Ok(())
     }
 
 }
