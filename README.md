@@ -8,31 +8,19 @@ The crawler uses incremental processing with intelligent deduplication to minimi
 
 ### Full Schema (with English columns)
 
-| Format | File Size | Filename | Description |
+| Format |  Filename | Description |
 |--------|-----------|----------|-------------|
-| PostgreSQL | ~43 MB | `postcode_pgsql_full.sql` | Complete SQL dump with all fields |
-| MySQL | ~43 MB | `postcode_mysql_full.sql` | Complete SQL dump with all fields |
-| SQLite | ~55 MB | `postcode_sqlite_full.db` | Complete binary database |
+| PostgreSQL | `postcode_pgsql_full.sql` | Complete SQL dump with all fields |
+| MySQL | `postcode_mysql_full.sql` | Complete SQL dump with all fields |
+| SQLite | `postcode_sqlite_full.db` | Complete binary database |
 
 ### Minimal Schema (Korean-only, optimized)
 
-| Format | File Size | Filename | Description |
+| Format | Filename | Description |
 |--------|-----------|----------|-------------|
-| PostgreSQL | ~30 MB | `postcode_pgsql_minimal.sql` | Removes *_en, district_order, generated columns |
-| MySQL | ~30 MB | `postcode_mysql_minimal.sql` | Removes *_en, district_order, generated columns |
-| SQLite | ~42 MB | `postcode_sqlite_minimal.db` | Removes *_en, district_order |
-
-**Minimal Schema Optimization:**
-- 30% reduction for PostgreSQL/MySQL (43 MB → 30 MB)
-- 24% reduction for SQLite (55 MB → 42 MB)
-- Removes: English columns (*_en), district_order, generated columns
-- Preserves: All Korean data needed for address search and reconstruction
-
-**Deduplication Impact:**
-- 73% reduction from naive incremental export (164 MB → 43 MB)
-- Zero duplicate INSERT statements
-- Composite key deduplication on buildings (postcode + building_name)
-- Efficient memory usage with HashSet-based tracking
+| PostgreSQL | `postcode_pgsql_minimal.sql` | Removes *_en, district_order, generated columns |
+| MySQL | `postcode_mysql_minimal.sql` | Removes *_en, district_order, generated columns |
+| SQLite | `postcode_sqlite_minimal.db` | Removes *_en, district_order |
 
 ### Minimal Schema Details
 
