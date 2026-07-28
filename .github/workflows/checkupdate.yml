@@ -26,10 +26,13 @@ jobs:
         chmod +x html-table-csv-converter
 
     - name: Download postcode_crawl binary
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
-        wget -O ./work/postcode_crawl \
-          https://github.com/${{ github.repository }}/releases/latest/download/postcode_crawl-x86_64-unknown-linux-musl
-        chmod +x ./work/postcode_crawl
+        cd ./work
+        gh release download --repo ${{ github.repository }} --pattern 'postcode_crawl-x86_64-unknown-linux-musl'
+        mv postcode_crawl-x86_64-unknown-linux-musl postcode_crawl
+        chmod +x postcode_crawl
 
     - name: Check for updates
       run: |
