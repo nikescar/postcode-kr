@@ -838,14 +838,19 @@ impl DatabaseExporter for SQLiteExporter {
             let pool_clone = pool.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
-                conn.execute(
+                let create_sql = if minimal {
+                    "CREATE TABLE IF NOT EXISTS pcode (
+                        state_no INTEGER PRIMARY KEY,
+                        state TEXT NOT NULL
+                    )"
+                } else {
                     "CREATE TABLE IF NOT EXISTS pcode (
                         state_no INTEGER PRIMARY KEY,
                         state TEXT NOT NULL,
                         state_en TEXT NOT NULL
-                    )",
-                    [],
-                ).context("Failed to create pcode table")?;
+                    )"
+                };
+                conn.execute(create_sql, []).context("Failed to create pcode table")?;
                 Ok(())
             }).await??;
         }
@@ -854,6 +859,7 @@ impl DatabaseExporter for SQLiteExporter {
         {
             let pool_clone = pool.clone();
             let states = data.states.clone();
+            let minimal_flag = minimal;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
                 let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
@@ -865,10 +871,17 @@ impl DatabaseExporter for SQLiteExporter {
                 };
 
                 for state in limited_states {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO pcode (state_no, state, state_en) VALUES (?1, ?2, ?3)",
-                        params![state.state_no, state.state, state.state_en],
-                    ).context("Failed to insert state data")?;
+                    if minimal_flag {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO pcode (state_no, state) VALUES (?1, ?2)",
+                            params![state.state_no, state.state],
+                        ).context("Failed to insert state data")?;
+                    } else {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO pcode (state_no, state, state_en) VALUES (?1, ?2, ?3)",
+                            params![state.state_no, state.state, state.state_en],
+                        ).context("Failed to insert state data")?;
+                    }
                 }
 
                 tx.commit().context("Failed to commit state data")?;
@@ -880,6 +893,7 @@ impl DatabaseExporter for SQLiteExporter {
         if !data.streets.is_empty() {
             let pool_clone = pool.clone();
             let streets = data.streets.clone();
+            let minimal_flag = minimal;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
                 let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
@@ -891,8 +905,17 @@ impl DatabaseExporter for SQLiteExporter {
                         let table_name = format!("pcode_{}{}S", state_no, city_no);
 
                         // Create table if it doesn't exist
-                        tx.execute(
-                            &format!(
+                        let create_sql = if minimal_flag {
+                            format!(
+                                "CREATE TABLE IF NOT EXISTS {} (
+                                    street_code TEXT PRIMARY KEY,
+                                    street TEXT NOT NULL,
+                                    postcode TEXT NOT NULL,
+                                    district_code TEXT NOT NULL
+                                )", table_name
+                            )
+                        } else {
+                            format!(
                                 "CREATE TABLE IF NOT EXISTS {} (
                                     street_code TEXT PRIMARY KEY,
                                     street TEXT NOT NULL,
@@ -900,14 +923,21 @@ impl DatabaseExporter for SQLiteExporter {
                                     postcode TEXT NOT NULL,
                                     district_code TEXT NOT NULL
                                 )", table_name
-                            ),
-                            [],
-                        )?;
+                            )
+                        };
+                        tx.execute(&create_sql, [])?;
 
-                        tx.execute(
-                            &format!("INSERT OR REPLACE INTO {} (street_code, street, street_en, postcode, district_code) VALUES (?1, ?2, ?3, ?4, ?5)", table_name),
-                            params![street.street_code, street.street, street.street_en, street.postcode, street.district_code],
-                        )?;
+                        if minimal_flag {
+                            tx.execute(
+                                &format!("INSERT OR REPLACE INTO {} (street_code, street, postcode, district_code) VALUES (?1, ?2, ?3, ?4)", table_name),
+                                params![street.street_code, street.street, street.postcode, street.district_code],
+                            )?;
+                        } else {
+                            tx.execute(
+                                &format!("INSERT OR REPLACE INTO {} (street_code, street, street_en, postcode, district_code) VALUES (?1, ?2, ?3, ?4, ?5)", table_name),
+                                params![street.street_code, street.street, street.street_en, street.postcode, street.district_code],
+                            )?;
+                        }
                     }
                 }
 
@@ -959,6 +989,7 @@ impl DatabaseExporter for SQLiteExporter {
         if !data.buildings.is_empty() {
             let pool_clone = pool.clone();
             let buildings = data.buildings.clone();
+            let minimal_flag = minimal;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
                 let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
@@ -972,8 +1003,21 @@ impl DatabaseExporter for SQLiteExporter {
                             let table_name = format!("pcode_{}{}{}", state_no, city_no, district_no);
 
                             // Create table if it doesn't exist
-                            tx.execute(
-                                &format!(
+                            let create_sql = if minimal_flag {
+                                format!(
+                                    "CREATE TABLE IF NOT EXISTS {} (
+                                        street_code TEXT PRIMARY KEY,
+                                        building_main TEXT,
+                                        building_sub TEXT,
+                                        building_code TEXT,
+                                        building_name TEXT,
+                                        mountain TEXT,
+                                        ground_main TEXT,
+                                        ground_sub TEXT
+                                    )", table_name
+                                )
+                            } else {
+                                format!(
                                     "CREATE TABLE IF NOT EXISTS {} (
                                         street_code TEXT PRIMARY KEY,
                                         building_main TEXT,
@@ -985,24 +1029,40 @@ impl DatabaseExporter for SQLiteExporter {
                                         district_order TEXT,
                                         ground_sub TEXT
                                     )", table_name
-                                ),
-                                [],
-                            )?;
+                                )
+                            };
+                            tx.execute(&create_sql, [])?;
 
-                            tx.execute(
-                                &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
-                                params![
-                                    building.street_code,
-                                    building.building_main,
-                                    building.building_sub,
-                                    building.building_code,
-                                    building.building_name,
-                                    building.mountain,
-                                    building.ground_main,
-                                    building.district_order,
-                                    building.ground_sub
-                                ],
-                            )?;
+                            if minimal_flag {
+                                tx.execute(
+                                    &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", table_name),
+                                    params![
+                                        building.street_code,
+                                        building.building_main,
+                                        building.building_sub,
+                                        building.building_code,
+                                        building.building_name,
+                                        building.mountain,
+                                        building.ground_main,
+                                        building.ground_sub
+                                    ],
+                                )?;
+                            } else {
+                                tx.execute(
+                                    &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
+                                    params![
+                                        building.street_code,
+                                        building.building_main,
+                                        building.building_sub,
+                                        building.building_code,
+                                        building.building_name,
+                                        building.mountain,
+                                        building.ground_main,
+                                        building.district_order,
+                                        building.ground_sub
+                                    ],
+                                )?;
+                            }
                         }
                     }
                 }
@@ -1016,47 +1076,62 @@ impl DatabaseExporter for SQLiteExporter {
         Ok(())
     }
 
-    async fn export_streaming(&self, input_path: &Path, output_path: &Path, _minimal: bool) -> Result<()> {
+    async fn export_streaming(&self, input_path: &Path, output_path: &Path, minimal: bool) -> Result<()> {
         let pool = Self::create_connection_pool(output_path).await?;
         let streaming_parser = StreamingParser::new(Some(1000), None);
         
         // Create all tables first
         {
             let pool_clone = pool.clone();
+            let minimal_flag = minimal;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let conn = pool_clone.get().context("Failed to get connection from pool")?;
-                
+
                 // Create main state table
-                conn.execute(
+                let create_sql = if minimal_flag {
+                    "CREATE TABLE IF NOT EXISTS pcode (
+                        state_no INTEGER PRIMARY KEY,
+                        state TEXT NOT NULL
+                    )"
+                } else {
                     "CREATE TABLE IF NOT EXISTS pcode (
                         state_no INTEGER PRIMARY KEY,
                         state TEXT NOT NULL,
                         state_en TEXT NOT NULL
-                    )",
-                    [],
-                ).context("Failed to create pcode table")?;
-                
+                    )"
+                };
+                conn.execute(create_sql, []).context("Failed to create pcode table")?;
+
                 Ok(())
             }).await??;
         }
 
         // Use streaming parser to process chunks
         let pool_for_streaming = pool.clone();
+        let minimal_flag = minimal;
         streaming_parser.parse_file_streamed(input_path, move |chunk| {
             let pool = pool_for_streaming.clone();
+            let minimal_flag = minimal_flag;
             async move {
                 tokio::task::spawn_blocking(move || -> Result<()> {
                     let conn = pool.get().context("Failed to get connection from pool")?;
                     let tx = conn.unchecked_transaction().context("Failed to begin transaction")?;
-                    
+
                     // Process chunk data
                     for line in chunk {
                         // Insert states
                         for state in line.states {
-                            tx.execute(
-                                "INSERT OR REPLACE INTO pcode (state_no, state, state_en) VALUES (?1, ?2, ?3)",
-                                params![state.state_no, state.state, state.state_en],
-                            ).context("Failed to insert state data")?;
+                            if minimal_flag {
+                                tx.execute(
+                                    "INSERT OR REPLACE INTO pcode (state_no, state) VALUES (?1, ?2)",
+                                    params![state.state_no, state.state],
+                                ).context("Failed to insert state data")?;
+                            } else {
+                                tx.execute(
+                                    "INSERT OR REPLACE INTO pcode (state_no, state, state_en) VALUES (?1, ?2, ?3)",
+                                    params![state.state_no, state.state, state.state_en],
+                                ).context("Failed to insert state data")?;
+                            }
                         }
                         
                         // Handle streets
@@ -1065,10 +1140,19 @@ impl DatabaseExporter for SQLiteExporter {
                                 let state_no = &street.street_code[0..2];
                                 let city_no = &street.street_code[2..5];
                                 let table_name = format!("pcode_{}{}S", state_no, city_no);
-                                
+
                                 // Create table if it doesn't exist
-                                tx.execute(
-                                    &format!(
+                                let create_sql = if minimal_flag {
+                                    format!(
+                                        "CREATE TABLE IF NOT EXISTS {} (
+                                            street_code TEXT PRIMARY KEY,
+                                            street TEXT NOT NULL,
+                                            postcode TEXT NOT NULL,
+                                            district_code TEXT NOT NULL
+                                        )", table_name
+                                    )
+                                } else {
+                                    format!(
                                         "CREATE TABLE IF NOT EXISTS {} (
                                             street_code TEXT PRIMARY KEY,
                                             street TEXT NOT NULL,
@@ -1076,14 +1160,21 @@ impl DatabaseExporter for SQLiteExporter {
                                             postcode TEXT NOT NULL,
                                             district_code TEXT NOT NULL
                                         )", table_name
-                                    ),
-                                    [],
-                                ).ok(); // Ignore if table already exists
-                                
-                                tx.execute(
-                                    &format!("INSERT OR REPLACE INTO {} (street_code, street, street_en, postcode, district_code) VALUES (?1, ?2, ?3, ?4, ?5)", table_name),
-                                    params![street.street_code, street.street, street.street_en, street.postcode, street.district_code],
-                                ).context("Failed to insert street data")?;
+                                    )
+                                };
+                                tx.execute(&create_sql, []).ok(); // Ignore if table already exists
+
+                                if minimal_flag {
+                                    tx.execute(
+                                        &format!("INSERT OR REPLACE INTO {} (street_code, street, postcode, district_code) VALUES (?1, ?2, ?3, ?4)", table_name),
+                                        params![street.street_code, street.street, street.postcode, street.district_code],
+                                    ).context("Failed to insert street data")?;
+                                } else {
+                                    tx.execute(
+                                        &format!("INSERT OR REPLACE INTO {} (street_code, street, street_en, postcode, district_code) VALUES (?1, ?2, ?3, ?4, ?5)", table_name),
+                                        params![street.street_code, street.street, street.street_en, street.postcode, street.district_code],
+                                    ).context("Failed to insert street data")?;
+                                }
                             }
                         }
                         
@@ -1121,10 +1212,23 @@ impl DatabaseExporter for SQLiteExporter {
                                 let city_no = &building.building_code[2..5];
                                 let district_no = &building.building_code[5..7];
                                 let table_name = format!("pcode_{}{}{}", state_no, city_no, district_no);
-                                
+
                                 // Create table if it doesn't exist
-                                tx.execute(
-                                    &format!(
+                                let create_sql = if minimal_flag {
+                                    format!(
+                                        "CREATE TABLE IF NOT EXISTS {} (
+                                            street_code TEXT PRIMARY KEY,
+                                            building_main TEXT,
+                                            building_sub TEXT,
+                                            building_code TEXT,
+                                            building_name TEXT,
+                                            mountain TEXT,
+                                            ground_main TEXT,
+                                            ground_sub TEXT
+                                        )", table_name
+                                    )
+                                } else {
+                                    format!(
                                         "CREATE TABLE IF NOT EXISTS {} (
                                             street_code TEXT PRIMARY KEY,
                                             building_main TEXT,
@@ -1136,24 +1240,40 @@ impl DatabaseExporter for SQLiteExporter {
                                             district_order TEXT,
                                             ground_sub TEXT
                                         )", table_name
-                                    ),
-                                    [],
-                                ).ok(); // Ignore if table already exists
-                                
-                                tx.execute(
-                                    &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
-                                    params![
-                                        building.street_code,
-                                        building.building_main,
-                                        building.building_sub,
-                                        building.building_code,
-                                        building.building_name,
-                                        building.mountain,
-                                        building.ground_main,
-                                        building.district_order,
-                                        building.ground_sub
-                                    ],
-                                ).context("Failed to insert building data")?;
+                                    )
+                                };
+                                tx.execute(&create_sql, []).ok(); // Ignore if table already exists
+
+                                if minimal_flag {
+                                    tx.execute(
+                                        &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", table_name),
+                                        params![
+                                            building.street_code,
+                                            building.building_main,
+                                            building.building_sub,
+                                            building.building_code,
+                                            building.building_name,
+                                            building.mountain,
+                                            building.ground_main,
+                                            building.ground_sub
+                                        ],
+                                    ).context("Failed to insert building data")?;
+                                } else {
+                                    tx.execute(
+                                        &format!("INSERT OR REPLACE INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", table_name),
+                                        params![
+                                            building.street_code,
+                                            building.building_main,
+                                            building.building_sub,
+                                            building.building_code,
+                                            building.building_name,
+                                            building.mountain,
+                                            building.ground_main,
+                                            building.district_order,
+                                            building.ground_sub
+                                        ],
+                                    ).context("Failed to insert building data")?;
+                                }
                             }
                         }
                     }
