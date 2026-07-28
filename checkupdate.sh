@@ -13,30 +13,9 @@ echo "=== Korean Postcode Data Update Script ==="
 # Create directories
 mkdir -p "$WORK_DIR" "$EXPORT_DIR"
 
-# Download html-table-csv-converter if not exists
-if [ ! -f "$WORK_DIR/html-table-csv-converter" ]; then
-    echo "Downloading html-table-csv-converter..."
-    wget -O "$WORK_DIR/html-table-csv-converter.tar.gz" \
-        https://github.com/nikescar/html-table-csv-converter/releases/download/v0.0.2/html-table-csv-converter-x86_64-unknown-linux-musl.tar.gz
-    cd "$WORK_DIR"
-    tar -xzf html-table-csv-converter.tar.gz
-    chmod +x html-table-csv-converter
-    cd ..
-fi
-
-# Download postcode_crawl binary if not exists
-if [ ! -f "$WORK_DIR/postcode_crawl" ]; then
-    echo "Downloading postcode_crawl binary..."
-    cd "$WORK_DIR"
-    gh release download --repo "$REPO" --pattern 'postcode_crawl-x86_64-unknown-linux-musl'
-    mv postcode_crawl-x86_64-unknown-linux-musl postcode_crawl
-    chmod +x postcode_crawl
-    cd ..
-fi
-
-# Check for updates
+# Check for updates (using curl instead of binary)
 echo "Checking for updates..."
-"$WORK_DIR/html-table-csv-converter" https://www.epost.go.kr/search/zipcode/areacdAddressDown.jsp > .lastcheck_new
+curl -s https://www.epost.go.kr/search/zipcode/areacdAddressDown.jsp > .lastcheck_new
 
 # Compare with previous check
 CHANGED=false
@@ -61,9 +40,12 @@ if [ "$CHANGED" = false ]; then
     exit 0
 fi
 
-# Run postcode crawler
+# Build and run postcode crawler locally (for OpenBSD compatibility)
+echo "Building postcode crawler..."
+cargo build --release --bin postcode_crawl
+
 echo "Running postcode crawler..."
-RUST_LOG=info "$WORK_DIR/postcode_crawl" --output-dir "$EXPORT_DIR"
+RUST_LOG=info ./target/release/postcode_crawl --output-dir "$EXPORT_DIR"
 
 # Compress exports
 echo "Compressing exports..."
