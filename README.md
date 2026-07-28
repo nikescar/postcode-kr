@@ -16,19 +16,55 @@ A Rust-based tool for downloading, parsing, and exporting Korean postcode data f
 
 ## Performance & File Sizes
 
-The crawler uses incremental processing with intelligent deduplication to minimize output sizes:
+The crawler uses incremental processing with intelligent deduplication to minimize output sizes. Both full and minimal schema versions are provided:
 
-| Format | File Size | Description |
-|--------|-----------|-------------|
-| PostgreSQL | ~43 MB | Deduplicated SQL dump |
-| MySQL | ~43 MB | Deduplicated SQL dump |
-| SQLite | ~55 MB | Binary database file |
+### Full Schema (with English columns)
 
-**Optimization Impact:**
+| Format | File Size | Filename | Description |
+|--------|-----------|----------|-------------|
+| PostgreSQL | ~43 MB | `postcode_pgsql_full.sql` | Complete SQL dump with all fields |
+| MySQL | ~43 MB | `postcode_mysql_full.sql` | Complete SQL dump with all fields |
+| SQLite | ~55 MB | `postcode_sqlite_full.db` | Complete binary database |
+
+### Minimal Schema (Korean-only, optimized)
+
+| Format | File Size | Filename | Description |
+|--------|-----------|----------|-------------|
+| PostgreSQL | ~30 MB | `postcode_pgsql_minimal.sql` | Removes *_en, district_order, generated columns |
+| MySQL | ~30 MB | `postcode_mysql_minimal.sql` | Removes *_en, district_order, generated columns |
+| SQLite | ~42 MB | `postcode_sqlite_minimal.db` | Removes *_en, district_order |
+
+**Minimal Schema Optimization:**
+- 30% reduction for PostgreSQL/MySQL (43 MB → 30 MB)
+- 24% reduction for SQLite (55 MB → 42 MB)
+- Removes: English columns (*_en), district_order, generated columns
+- Preserves: All Korean data needed for address search and reconstruction
+
+**Deduplication Impact:**
 - 73% reduction from naive incremental export (164 MB → 43 MB)
 - Zero duplicate INSERT statements
 - Composite key deduplication on buildings (postcode + building_name)
 - Efficient memory usage with HashSet-based tracking
+
+### Minimal Schema Details
+
+The minimal schema removes unnecessary columns while preserving all functionality for Korean address search:
+
+**Removed Columns:**
+- `*_en` - English translations (state_en, city_en, district_en, street_en)
+- `district_order` - Internal sequence number (읍면동일련번호)
+- Generated columns (PostgreSQL/MySQL only) - Can be extracted from codes in queries
+
+**Preserved Columns:**
+All Korean language fields required for:
+1. Street + building number search (장군봉7길 37)
+2. Building name search (커렌시아)
+3. Dong + land lot number search (청룡동 1529-39)
+
+**Output Format:**
+- Postcode (우편번호)
+- Road address: State + City + District + Street + Building # + Building name
+- Land lot address: State + City + District + Dong + Lot # + Building name
 
 ## Usage
 
