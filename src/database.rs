@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use crate::parser::{PostcodeData, StreamingParser};
 
 pub trait DatabaseExporter {
-    async fn export(&self, data: &PostcodeData, output_path: &Path) -> Result<()>;
-    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize) -> Result<()>;
-    async fn export_streaming(&self, input_path: &Path, output_path: &Path) -> Result<()>;
+    async fn export(&self, data: &PostcodeData, output_path: &Path, minimal: bool) -> Result<()>;
+    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize, minimal: bool) -> Result<()>;
+    async fn export_streaming(&self, input_path: &Path, output_path: &Path, minimal: bool) -> Result<()>;
 }
 
 pub struct PostgreSQLExporter;
@@ -21,40 +21,50 @@ impl PostgreSQLExporter {
     pub fn new() -> Self {
         Self
     }
-    
-    fn generate_sql(&self, data: &PostcodeData) -> String {
-        self.generate_sql_with_limit(data, 0)
+
+    fn generate_sql(&self, data: &PostcodeData, minimal: bool) -> String {
+        self.generate_sql_with_limit(data, 0, minimal)
     }
-    
-    fn generate_sql_with_limit(&self, data: &PostcodeData, limit_per_table: usize) -> String {
+
+    fn generate_sql_with_limit(&self, data: &PostcodeData, limit_per_table: usize, minimal: bool) -> String {
         let mut sql = String::new();
-        
+
         // PostgreSQL dump header
         sql.push_str("-- PostgreSQL dump for Korean postcode data\n");
         sql.push_str("-- Generated according to detailed specification\n\n");
-        
+
         // Step 2: Create main pcode table (state table)
         sql.push_str("DROP TABLE IF EXISTS pcode CASCADE;\n");
         sql.push_str("CREATE TABLE pcode (\n");
         sql.push_str("    state_no INTEGER PRIMARY KEY,\n");
-        sql.push_str("    state VARCHAR(255) NOT NULL,\n");
-        sql.push_str("    state_en VARCHAR(255) NOT NULL\n");
-        sql.push_str(");\n\n");
-        
+        sql.push_str("    state VARCHAR(255) NOT NULL");
+        if !minimal {
+            sql.push_str(",\n    state_en VARCHAR(255) NOT NULL");
+        }
+        sql.push_str("\n);\n\n");
+
         // Insert state data
         let limited_states: Vec<_> = if limit_per_table > 0 {
             data.states.values().take(limit_per_table).collect()
         } else {
             data.states.values().collect()
         };
-        
+
         for state in limited_states {
-            sql.push_str(&format!(
-                "INSERT INTO pcode (state_no, state, state_en) VALUES ({}, '{}', '{}');\n",
-                state.state_no, 
-                state.state.replace("'", "''"), 
-                state.state_en.replace("'", "''")
-            ));
+            if minimal {
+                sql.push_str(&format!(
+                    "INSERT INTO pcode (state_no, state) VALUES ({}, '{}');\n",
+                    state.state_no,
+                    state.state.replace("'", "''")
+                ));
+            } else {
+                sql.push_str(&format!(
+                    "INSERT INTO pcode (state_no, state, state_en) VALUES ({}, '{}', '{}');\n",
+                    state.state_no,
+                    state.state.replace("'", "''"),
+                    state.state_en.replace("'", "''")
+                ));
+            }
         }
         sql.push_str("\n");
         
@@ -64,9 +74,11 @@ impl PostgreSQLExporter {
             sql.push_str(&format!("DROP TABLE IF EXISTS {} CASCADE;\n", table_name));
             sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
             sql.push_str("    city_no INTEGER PRIMARY KEY,\n");
-            sql.push_str("    city VARCHAR(255) NOT NULL,\n");
-            sql.push_str("    city_en VARCHAR(255) NOT NULL\n");
-            sql.push_str(");\n\n");
+            sql.push_str("    city VARCHAR(255) NOT NULL");
+            if !minimal {
+                sql.push_str(",\n    city_en VARCHAR(255) NOT NULL");
+            }
+            sql.push_str("\n);\n\n");
             
             // Insert city data for this state
             let cities_for_state: Vec<_> = data.cities.iter()
@@ -80,13 +92,22 @@ impl PostgreSQLExporter {
             };
             
             for ((_, _city_no), city) in limited_cities {
-                sql.push_str(&format!(
-                    "INSERT INTO {} (city_no, city, city_en) VALUES ({}, '{}', '{}');\n",
-                    table_name,
-                    city.city_no,
-                    city.city.replace("'", "''"),
-                    city.city_en.replace("'", "''")
-                ));
+                if minimal {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (city_no, city) VALUES ({}, '{}');\n",
+                        table_name,
+                        city.city_no,
+                        city.city.replace("'", "''")
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (city_no, city, city_en) VALUES ({}, '{}', '{}');\n",
+                        table_name,
+                        city.city_no,
+                        city.city.replace("'", "''"),
+                        city.city_en.replace("'", "''")
+                    ));
+                }
             }
             sql.push_str("\n");
         }
@@ -99,9 +120,11 @@ impl PostgreSQLExporter {
                 sql.push_str(&format!("DROP TABLE IF EXISTS {} CASCADE;\n", table_name));
                 sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
                 sql.push_str("    district_no INTEGER PRIMARY KEY,\n");
-                sql.push_str("    district VARCHAR(255) NOT NULL,\n");
-                sql.push_str("    district_en VARCHAR(255) NOT NULL\n");
-                sql.push_str(");\n\n");
+                sql.push_str("    district VARCHAR(255) NOT NULL");
+                if !minimal {
+                    sql.push_str(",\n    district_en VARCHAR(255) NOT NULL");
+                }
+                sql.push_str("\n);\n\n");
                 created_district_tables.insert(table_name.clone());
             }
         }
@@ -109,13 +132,22 @@ impl PostgreSQLExporter {
         // Insert district data
         for ((state_no, city_no, _district_no), district) in &data.districts {
             let table_name = format!("pcode_{:02}{:03}", state_no, city_no);
-            sql.push_str(&format!(
-                "INSERT INTO {} (district_no, district, district_en) VALUES ({}, '{}', '{}');\n",
-                table_name,
-                district.district_no,
-                district.district.replace("'", "''"),
-                district.district_en.replace("'", "''")
-            ));
+            if minimal {
+                sql.push_str(&format!(
+                    "INSERT INTO {} (district_no, district) VALUES ({}, '{}');\n",
+                    table_name,
+                    district.district_no,
+                    district.district.replace("'", "''")
+                ));
+            } else {
+                sql.push_str(&format!(
+                    "INSERT INTO {} (district_no, district, district_en) VALUES ({}, '{}', '{}');\n",
+                    table_name,
+                    district.district_no,
+                    district.district.replace("'", "''"),
+                    district.district_en.replace("'", "''")
+                ));
+            }
         }
         sql.push_str("\n");
         
@@ -131,9 +163,11 @@ impl PostgreSQLExporter {
                     sql.push_str(&format!("DROP TABLE IF EXISTS {} CASCADE;\n", table_name));
                     sql.push_str(&format!("CREATE TABLE {} (\n", table_name));
                     sql.push_str("    street_code VARCHAR(255) PRIMARY KEY,\n");
-                    sql.push_str("    street VARCHAR(255) NOT NULL,\n");
-                    sql.push_str("    street_en VARCHAR(255) NOT NULL,\n");
-                    sql.push_str("    postcode VARCHAR(10) NOT NULL,\n");
+                    sql.push_str("    street VARCHAR(255) NOT NULL");
+                    if !minimal {
+                        sql.push_str(",\n    street_en VARCHAR(255) NOT NULL");
+                    }
+                    sql.push_str(",\n    postcode VARCHAR(10) NOT NULL,\n");
                     sql.push_str("    district_code VARCHAR(255) NOT NULL\n");
                     sql.push_str(");\n\n");
                     created_street_tables.insert(table_name.clone());
@@ -141,22 +175,33 @@ impl PostgreSQLExporter {
             }
         }
         
-        // Insert street data  
+        // Insert street data
         for street in data.streets.values() {
             if street.street_code.len() >= 5 {
                 let state_no = &street.street_code[0..2];
                 let city_no = &street.street_code[2..5];
                 let table_name = format!("pcode_{}{}S", state_no, city_no);
-                
-                sql.push_str(&format!(
-                    "INSERT INTO {} (street_code, street, street_en, postcode, district_code) VALUES ('{}', '{}', '{}', '{}', '{}');\n",
-                    table_name,
-                    street.street_code,
-                    street.street.replace("'", "''"),
-                    street.street_en.replace("'", "''"),
-                    street.postcode,
-                    street.district_code
-                ));
+
+                if minimal {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (street_code, street, postcode, district_code) VALUES ('{}', '{}', '{}', '{}');\n",
+                        table_name,
+                        street.street_code,
+                        street.street.replace("'", "''"),
+                        street.postcode,
+                        street.district_code
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        "INSERT INTO {} (street_code, street, street_en, postcode, district_code) VALUES ('{}', '{}', '{}', '{}', '{}');\n",
+                        table_name,
+                        street.street_code,
+                        street.street.replace("'", "''"),
+                        street.street_en.replace("'", "''"),
+                        street.postcode,
+                        street.district_code
+                    ));
+                }
             }
         }
         sql.push_str("\n");
@@ -222,14 +267,18 @@ impl PostgreSQLExporter {
                         sql.push_str("    building_code VARCHAR(255),\n");
                         sql.push_str("    building_name VARCHAR(255),\n");
                         sql.push_str("    mountain VARCHAR(10),\n");
-                        sql.push_str("    ground_main VARCHAR(255),\n");
-                        sql.push_str("    district_order VARCHAR(255),\n");
-                        sql.push_str("    ground_sub VARCHAR(255),\n");
-                        sql.push_str("    street_code_state_no VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(street_code, 1, 2)) STORED,\n");
-                        sql.push_str("    street_code_city_no VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(street_code, 3, 3)) STORED,\n");
-                        sql.push_str("    building_code_state_no VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(building_code, 1, 2)) STORED,\n");
-                        sql.push_str("    building_code_city_no VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(building_code, 3, 3)) STORED\n");
-                        sql.push_str(");\n\n");
+                        sql.push_str("    ground_main VARCHAR(255)");
+                        if !minimal {
+                            sql.push_str(",\n    district_order VARCHAR(255)");
+                        }
+                        sql.push_str(",\n    ground_sub VARCHAR(255)");
+                        if !minimal {
+                            sql.push_str(",\n    street_code_state_no VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(street_code, 1, 2)) STORED");
+                            sql.push_str(",\n    street_code_city_no VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(street_code, 3, 3)) STORED");
+                            sql.push_str(",\n    building_code_state_no VARCHAR(2) GENERATED ALWAYS AS (SUBSTRING(building_code, 1, 2)) STORED");
+                            sql.push_str(",\n    building_code_city_no VARCHAR(3) GENERATED ALWAYS AS (SUBSTRING(building_code, 3, 3)) STORED");
+                        }
+                        sql.push_str("\n);\n\n");
                         created_building_tables.insert(table_name.clone());
                     }
                 }
@@ -246,19 +295,34 @@ impl PostgreSQLExporter {
                     let table_name = format!("pcode_{}{}{}", state_no, city_no, district_no);
                     
                     for building in buildings {
-                        sql.push_str(&format!(
-                            "INSERT INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
-                            table_name,
-                            building.street_code,
-                            building.building_main.replace("'", "''"),
-                            building.building_sub.replace("'", "''"),
-                            building.building_code,
-                            building.building_name.replace("'", "''"),
-                            building.mountain,
-                            building.ground_main.replace("'", "''"),
-                            building.district_order.replace("'", "''"),
-                            building.ground_sub.replace("'", "''")
-                        ));
+                        if minimal {
+                            sql.push_str(&format!(
+                                "INSERT INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, ground_sub) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
+                                table_name,
+                                building.street_code,
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code,
+                                building.building_name.replace("'", "''"),
+                                building.mountain,
+                                building.ground_main.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")
+                            ));
+                        } else {
+                            sql.push_str(&format!(
+                                "INSERT INTO {} (street_code, building_main, building_sub, building_code, building_name, mountain, ground_main, district_order, ground_sub) VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');\n",
+                                table_name,
+                                building.street_code,
+                                building.building_main.replace("'", "''"),
+                                building.building_sub.replace("'", "''"),
+                                building.building_code,
+                                building.building_name.replace("'", "''"),
+                                building.mountain,
+                                building.ground_main.replace("'", "''"),
+                                building.district_order.replace("'", "''"),
+                                building.ground_sub.replace("'", "''")
+                            ));
+                        }
                     }
                 }
             }
@@ -269,21 +333,21 @@ impl PostgreSQLExporter {
 }
 
 impl DatabaseExporter for PostgreSQLExporter {
-    async fn export(&self, data: &PostcodeData, output_path: &Path) -> Result<()> {
-        let sql = self.generate_sql(data);
-        fs::write(output_path, sql).await
-            .context("Failed to write PostgreSQL dump")?;
-        Ok(())
-    }
-    
-    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize) -> Result<()> {
-        let sql = self.generate_sql_with_limit(data, limit_per_table);
+    async fn export(&self, data: &PostcodeData, output_path: &Path, minimal: bool) -> Result<()> {
+        let sql = self.generate_sql(data, minimal);
         fs::write(output_path, sql).await
             .context("Failed to write PostgreSQL dump")?;
         Ok(())
     }
 
-    async fn export_streaming(&self, input_path: &Path, output_path: &Path) -> Result<()> {
+    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize, minimal: bool) -> Result<()> {
+        let sql = self.generate_sql_with_limit(data, limit_per_table, minimal);
+        fs::write(output_path, sql).await
+            .context("Failed to write PostgreSQL dump")?;
+        Ok(())
+    }
+
+    async fn export_streaming(&self, input_path: &Path, output_path: &Path, minimal: bool) -> Result<()> {
         let streaming_parser = StreamingParser::new(Some(1000), None);
         let output_file = Arc::new(Mutex::new(
             std::fs::OpenOptions::new()
@@ -330,7 +394,7 @@ impl DatabaseExporter for PostgreSQLExporter {
 
                 // Generate SQL for this chunk and append to file
                 let exporter = PostgreSQLExporter::new();
-                let chunk_sql = exporter.generate_sql(&accumulated_data);
+                let chunk_sql = exporter.generate_sql(&accumulated_data, minimal);
                 
                 {
                     let mut file = output_file.lock().unwrap();
@@ -353,12 +417,12 @@ impl MySQLExporter {
     pub fn new() -> Self {
         Self
     }
-    
-    fn generate_sql(&self, data: &PostcodeData) -> String {
-        self.generate_sql_with_limit(data, 0)
+
+    fn generate_sql(&self, data: &PostcodeData, minimal: bool) -> String {
+        self.generate_sql_with_limit(data, 0, minimal)
     }
-    
-    fn generate_sql_with_limit(&self, data: &PostcodeData, limit_per_table: usize) -> String {
+
+    fn generate_sql_with_limit(&self, data: &PostcodeData, limit_per_table: usize, minimal: bool) -> String {
         let mut sql = String::new();
         
         sql.push_str("-- MySQL dump for Korean postcode data\n");
@@ -602,21 +666,21 @@ impl MySQLExporter {
 }
 
 impl DatabaseExporter for MySQLExporter {
-    async fn export(&self, data: &PostcodeData, output_path: &Path) -> Result<()> {
-        let sql = self.generate_sql(data);
-        fs::write(output_path, sql).await
-            .context("Failed to write MySQL dump")?;
-        Ok(())
-    }
-    
-    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize) -> Result<()> {
-        let sql = self.generate_sql_with_limit(data, limit_per_table);
+    async fn export(&self, data: &PostcodeData, output_path: &Path, minimal: bool) -> Result<()> {
+        let sql = self.generate_sql(data, minimal);
         fs::write(output_path, sql).await
             .context("Failed to write MySQL dump")?;
         Ok(())
     }
 
-    async fn export_streaming(&self, input_path: &Path, output_path: &Path) -> Result<()> {
+    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize, minimal: bool) -> Result<()> {
+        let sql = self.generate_sql_with_limit(data, limit_per_table, minimal);
+        fs::write(output_path, sql).await
+            .context("Failed to write MySQL dump")?;
+        Ok(())
+    }
+
+    async fn export_streaming(&self, input_path: &Path, output_path: &Path, minimal: bool) -> Result<()> {
         let streaming_parser = StreamingParser::new(Some(1000), None);
         let output_file = Arc::new(Mutex::new(
             std::fs::OpenOptions::new()
@@ -663,7 +727,7 @@ impl DatabaseExporter for MySQLExporter {
 
                 // Generate SQL for this chunk and append to file
                 let exporter = MySQLExporter::new();
-                let chunk_sql = exporter.generate_sql(&accumulated_data);
+                let chunk_sql = exporter.generate_sql(&accumulated_data, minimal);
                 
                 {
                     let mut file = output_file.lock().unwrap();
@@ -698,11 +762,11 @@ impl SQLiteExporter {
 }
 
 impl DatabaseExporter for SQLiteExporter {
-    async fn export(&self, data: &PostcodeData, output_path: &Path) -> Result<()> {
-        self.export_with_limit(data, output_path, 0).await
+    async fn export(&self, data: &PostcodeData, output_path: &Path, minimal: bool) -> Result<()> {
+        self.export_with_limit(data, output_path, 0, minimal).await
     }
-    
-    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize) -> Result<()> {
+
+    async fn export_with_limit(&self, data: &PostcodeData, output_path: &Path, limit_per_table: usize, minimal: bool) -> Result<()> {
         let pool = Self::create_connection_pool(output_path).await?;
 
         // Create main state table - pcode
@@ -888,7 +952,7 @@ impl DatabaseExporter for SQLiteExporter {
         Ok(())
     }
 
-    async fn export_streaming(&self, input_path: &Path, output_path: &Path) -> Result<()> {
+    async fn export_streaming(&self, input_path: &Path, output_path: &Path, _minimal: bool) -> Result<()> {
         let pool = Self::create_connection_pool(output_path).await?;
         let streaming_parser = StreamingParser::new(Some(1000), None);
         
