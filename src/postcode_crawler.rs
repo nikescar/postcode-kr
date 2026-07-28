@@ -110,16 +110,16 @@ impl PostcodeCrawler {
 
                 // Try unzip as fallback (standard on most Unix systems)
                 Command::new("unzip")
-                    .args(&["-o", "-d", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
+                    .args(&["-o", "-d", extract_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
                     .output()
                     .context("Failed to run unzip command")?
             }
             Err(_) => {
                 info!("unar not found, trying unzip...");
 
-                // Try unzip as fallback
+                // Try unzip as fallback - extract to zipcode_DB subdirectory
                 Command::new("unzip")
-                    .args(&["-o", "-d", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
+                    .args(&["-o", "-d", extract_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
                     .output()
                     .context("Failed to run unzip command")?
             }
