@@ -94,7 +94,7 @@ impl PostcodeCrawler {
             }
         }
 
-        // Try unar first, fall back to unrar for OpenBSD
+        // Try unar first (Linux), fall back to unzip (universal)
         let extraction_result = Command::new("unar")
             .args(&["-o", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
             .output();
@@ -106,28 +106,29 @@ impl PostcodeCrawler {
             }
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                info!("unar failed ({}), trying unrar...", stderr);
+                info!("unar failed ({}), trying unzip...", stderr);
 
-                // Try unrar as fallback
-                Command::new("unrar")
-                    .args(&["x", "-y", zip_path.to_str().unwrap(), self.work_dir.to_str().unwrap()])
+                // Try unzip as fallback (standard on most Unix systems)
+                Command::new("unzip")
+                    .args(&["-o", "-d", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
                     .output()
-                    .context("Failed to run unrar command")?
+                    .context("Failed to run unzip command")?
             }
             Err(_) => {
-                info!("unar not found, trying unrar...");
+                info!("unar not found, trying unzip...");
 
-                // Try unrar as fallback
-                Command::new("unrar")
-                    .args(&["x", "-y", zip_path.to_str().unwrap(), self.work_dir.to_str().unwrap()])
+                // Try unzip as fallback
+                Command::new("unzip")
+                    .args(&["-o", "-d", self.work_dir.to_str().unwrap(), zip_path.to_str().unwrap()])
                     .output()
-                    .context("Failed to run unrar command")?
+                    .context("Failed to run unzip command")?
             }
         };
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow::anyhow!("Extraction failed: {}", stderr));
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Err(anyhow::anyhow!("Extraction failed:\nSTDERR: {}\nSTDOUT: {}", stderr, stdout));
         }
 
         info!("Extraction completed");
