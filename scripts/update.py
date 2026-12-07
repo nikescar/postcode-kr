@@ -18,11 +18,11 @@ import requests
 ROOT = Path(__file__).parent.parent
 DATA_DIR = ROOT / "data"
 HASH_FILE = ROOT / ".last_hash"   # SHA256 of downloaded zip
-HEAD_FILE = ROOT / ".last_head"   # ETag|CL|LM from HEAD response
+HEAD_FILE = ROOT / ".last_head"   # SHA256 of bulletin board page content
 VERSION_FILE = ROOT / ".last_version"
 
 DOWNLOAD_URL = "https://www.epost.go.kr/search/areacd/zipcode_DB.zip"
-DETECT_URL = "https://www.koreapost.go.kr/kpost/index.do"
+DETECT_URL = "https://www.koreapost.go.kr/user/bbs/kpost/92/277/bbsDataList.do?pSiteIdx=154"
 
 # Keep cols (0-based): zip, sido, sigungu, eupmyeon, road, underground,
 #   bldmain, bldsub, bldname, dong, ri, haengjeong, mountain, lotmain, lotsub
@@ -50,20 +50,18 @@ def stored_hash() -> str:
         return HASH_FILE.read_text().strip()
     return ""
 
-def detect_change_via_head() -> tuple[str | None, bool]:
-    """Return (signature, changed). Compares against .last_head file."""
+def detect_change_via_page() -> tuple[str | None, bool]:
+    """Fetch the update bulletin board page and hash its content.
+    Returns (sig, changed). Falls back to (None, True) on error."""
     try:
-        r = requests.head(DOWNLOAD_URL, headers=HEADERS, timeout=15, allow_redirects=True)
-        etag = r.headers.get("ETag", "")
-        cl = r.headers.get("Content-Length", "")
-        lm = r.headers.get("Last-Modified", "")
-        sig = f"{etag}|{cl}|{lm}".strip("|")
-        if not sig:
-            return None, True  # can't tell — assume changed
+        r = requests.get(DETECT_URL, headers=HEADERS, timeout=20)
+        r.raise_for_status()
+        sig = hashlib.sha256(r.content).hexdigest()
         stored = HEAD_FILE.read_text().strip() if HEAD_FILE.exists() else ""
         return sig, sig != stored
-    except Exception:
-        return None, True  # network error — assume changed
+    except Exception as e:
+        print(f"Page check failed ({e}), assuming changed.")
+        return None, True
 
 def download_zip() -> bytes:
     print(f"Downloading {DOWNLOAD_URL} ...")
@@ -115,11 +113,11 @@ def main():
     force = os.environ.get("FORCE", "false").lower() == "true"
     old_hash = stored_hash()
 
-    # Cheap check first (HEAD request, no download)
+    # Cheap check first (page hash, no download)
     if not force and old_hash:
-        head_sig, head_changed = detect_change_via_head()
+        head_sig, head_changed = detect_change_via_page()
         if not head_changed:
-            print("No change detected via HEAD request.")
+            print("No change detected on bulletin board page.")
             set_output("changed", "false")
             return
 
@@ -139,7 +137,7 @@ def main():
     version = date.today().strftime("%Y%m%d")
     HASH_FILE.write_text(new_hash)
     VERSION_FILE.write_text(version)
-    head_sig, _ = detect_change_via_head()
+    head_sig, _ = detect_change_via_page()
     if head_sig:
         HEAD_FILE.write_text(head_sig)
 
