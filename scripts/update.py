@@ -37,6 +37,25 @@ HEADERS = {
     "Referer": "https://www.epost.go.kr/",
 }
 
+SIDO_SLUG = {
+    "강원특별자치도":    "gangwon",
+    "경기도":           "gyeonggi",
+    "경상남도":         "gyeongnam",
+    "경상북도":         "gyeongbuk",
+    "대구광역시":       "daegu",
+    "대전광역시":       "daejeon",
+    "부산광역시":       "busan",
+    "서울특별시":       "seoul",
+    "세종특별자치시":   "sejong",
+    "울산광역시":       "ulsan",
+    "인천광역시":       "incheon",
+    "전남광주통합특별시": "jeonnam-gwangju",
+    "전북특별자치도":   "jeonbuk",
+    "제주특별자치도":   "jeju",
+    "충청남도":         "chungnam",
+    "충청북도":         "chungbuk",
+}
+
 def set_output(key: str, value: str):
     gho = os.environ.get("GITHUB_OUTPUT")
     if gho:
@@ -102,9 +121,16 @@ def process_zip(data: bytes):
         print(f"Found {len(txt_names)} province files")
         for name in txt_names:
             stem = Path(name).stem
-            out = DATA_DIR / f"{stem}.json.gz"
+            # Zip was likely created on Windows with CP949 filenames;
+            # Python's zipfile decodes them as CP437 when UTF-8 flag is unset.
+            try:
+                stem = stem.encode("cp437").decode("cp949")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                pass  # already valid UTF-8 name
+            slug = SIDO_SLUG.get(stem, stem)
+            out = DATA_DIR / f"{slug}.json.gz"
             with zf.open(name) as src:
-                tmp = ROOT / "data" / f"_tmp_{stem}.txt"
+                tmp = DATA_DIR / f"_tmp_{slug}.txt"
                 tmp.write_bytes(src.read())
             convert_txt_to_json_gz(tmp, out)
             tmp.unlink()
