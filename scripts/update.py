@@ -70,12 +70,22 @@ def stored_hash() -> str:
     return ""
 
 def detect_change_via_page() -> tuple[str | None, bool]:
-    """Fetch the update bulletin board page and hash its content.
+    """Fetch the bulletin board page, extract stable post list (dates + titles),
+    and hash only that. Ignores session tokens, ads, and other dynamic content.
     Returns (sig, changed). Falls back to (None, True) on error."""
+    import re
     try:
         r = requests.get(DETECT_URL, headers=HEADERS, timeout=20)
         r.raise_for_status()
-        sig = hashlib.sha256(r.content).hexdigest()
+        html = r.text
+        # Extract post dates (YYYY-MM-DD) and 고시 notice numbers — both are stable
+        dates  = re.findall(r'\d{4}-\d{2}-\d{2}', html)
+        titles = re.findall(r'우정사업본부고시[^<"\']{0,60}', html)
+        stable = "\n".join(dates + titles)
+        if not stable:
+            # Fallback: hash full page if nothing found
+            stable = html
+        sig = hashlib.sha256(stable.encode()).hexdigest()
         stored = HEAD_FILE.read_text().strip() if HEAD_FILE.exists() else ""
         return sig, sig != stored
     except Exception as e:
@@ -138,10 +148,11 @@ def process_zip(data: bytes):
 def main():
     force = os.environ.get("FORCE", "false").lower() == "true"
     old_hash = stored_hash()
+    page_sig = None
 
     # Cheap check first (page hash, no download)
     if not force and old_hash:
-        head_sig, head_changed = detect_change_via_page()
+        page_sig, head_changed = detect_change_via_page()
         if not head_changed:
             print("No change detected on bulletin board page.")
             set_output("changed", "false")
@@ -151,8 +162,15 @@ def main():
     raw = download_zip()
     new_hash = sha256(raw)
 
+    # Fetch page sig now if we skipped the cheap check (force=True or no old_hash)
+    if page_sig is None:
+        page_sig, _ = detect_change_via_page()
+
     if not force and new_hash == old_hash:
         print("File hash unchanged — no update needed.")
+        # Save page sig so next run skips the download
+        if page_sig:
+            HEAD_FILE.write_text(page_sig)
         set_output("changed", "false")
         return
 
@@ -163,9 +181,8 @@ def main():
     version = date.today().strftime("%Y%m%d")
     HASH_FILE.write_text(new_hash)
     VERSION_FILE.write_text(version)
-    head_sig, _ = detect_change_via_page()
-    if head_sig:
-        HEAD_FILE.write_text(head_sig)
+    if page_sig:
+        HEAD_FILE.write_text(page_sig)
 
     set_output("changed", "true")
     print(f"Done. Version: {version}")
