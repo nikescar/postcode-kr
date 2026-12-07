@@ -9,3 +9,4 @@ __pycache__/
 /data/*.json.gz
 /zipcode_DB/
 zipcode_DB.zip
+release.zip
