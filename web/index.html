@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>우편번호 검색</title>
+  <script src="https://cdn.jsdelivr.net/npm/flexsearch@0.7.43/dist/flexsearch.bundle.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Noto Sans KR', sans-serif;
+           background: #f4f4f4; color: #222; min-height: 100vh; }
+    header { background: #c0392b; color: #fff; padding: 1rem 1.5rem; }
+    header h1 { font-size: 1.3rem; font-weight: 700; }
+    header p  { font-size: 0.75rem; opacity: 0.75; margin-top: 0.2rem; }
+    .search-box { background: #fff; padding: 1rem 1.5rem;
+                  box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    select, input[type=search] {
+      border: 1.5px solid #ccc; border-radius: 5px;
+      padding: 0.5rem 0.75rem; font-size: 1rem; outline: none;
+      transition: border-color .15s;
+    }
+    select:focus, input[type=search]:focus { border-color: #c0392b; }
+    select { flex: 0 0 auto; }
+    input[type=search] { flex: 1 1 220px; }
+    #status { font-size: 0.78rem; color: #888; margin-top: 0.5rem; min-height: 1.1em; }
+    #results { list-style: none; padding: 0.75rem 1.5rem 3rem;
+               max-width: 760px; margin: 0 auto; }
+    #results li {
+      background: #fff; border-radius: 7px; margin: 0.5rem 0;
+      padding: 0.8rem 1rem; cursor: pointer;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08);
+      transition: box-shadow .15s, transform .1s;
+      position: relative;
+    }
+    #results li:hover { box-shadow: 0 3px 10px rgba(0,0,0,.13); transform: translateY(-1px); }
+    .zip  { font-size: 1.35rem; font-weight: 800; color: #c0392b;
+            letter-spacing: 0.05em; margin-bottom: 0.3rem; }
+    .road { font-size: 0.88rem; color: #333; }
+    .lot  { font-size: 0.78rem; color: #888; margin-top: 0.1rem; }
+    .bldname { font-size: 0.78rem; color: #2980b9; margin-top: 0.15rem; }
+    .chip { display: inline-block; font-size: 0.65rem; background: #fdecea;
+            color: #c0392b; border-radius: 3px; padding: 1px 5px; margin-right: 4px; }
+    .toast {
+      position: absolute; top: 0.6rem; right: 0.8rem;
+      background: #27ae60; color: #fff; font-size: 0.72rem;
+      padding: 2px 8px; border-radius: 4px; opacity: 0;
+      transition: opacity .2s;
+    }
+    .toast.show { opacity: 1; }
+    .empty { text-align: center; color: #bbb; padding: 3rem 0; font-size: 0.95rem; }
+    footer { text-align: center; font-size: 0.72rem; color: #bbb; padding: 1.5rem; }
+    footer a { color: #aaa; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🏠 우편번호 검색</h1>
+  <p id="ver-line">Korea Post 도로명 · 지번주소 · <span id="db-ver"></span></p>
+</header>
+
+<div class="search-box">
+  <div class="row">
+    <select id="sido">
+      <option value="">시/도 선택</option>
+      <option>강원특별자치도</option>
+      <option>경기도</option>
+      <option>경상남도</option>
+      <option>경상북도</option>
+      <option>대구광역시</option>
+      <option>대전광역시</option>
+      <option>부산광역시</option>
+      <option>서울특별시</option>
+      <option>세종특별자치시</option>
+      <option>울산광역시</option>
+      <option>인천광역시</option>
+      <option>전남광주통합특별시</option>
+      <option>전북특별자치도</option>
+      <option>제주특별자치도</option>
+      <option>충청남도</option>
+      <option>충청북도</option>
+    </select>
+    <input type="search" id="query" placeholder="도로명, 동명, 건물명, 우편번호 입력..." disabled>
+  </div>
+  <div id="status">시/도를 먼저 선택하세요.</div>
+</div>
+
+<ul id="results"></ul>
+
+<footer>
+  데이터: <a href="https://www.epost.go.kr/" target="_blank">우정사업본부</a> ·
+  소스: <a href="https://github.com/nikescar/postcode-kr" target="_blank">nikescar/postcode-kr</a>
+</footer>
+
+<script>
+const DB_VERSION = "unknown";
+const REPO = "nikescar/postcode-kr";
+const BASE = `https://github.com/${REPO}/releases/latest/download`;
+
+const sidoEl   = document.getElementById("sido");
+const queryEl  = document.getElementById("query");
+const statusEl = document.getElementById("status");
+const resultsEl= document.getElementById("results");
+const verEl    = document.getElementById("db-ver");
+
+if (DB_VERSION !== "unknown") verEl.textContent = `DB ${DB_VERSION}`;
+
+let flexIdx    = null;
+let records    = [];
+let loadedSido = null;
+let timer      = null;
+
+/* ── address formatters ── */
+function roadAddr(r) {
+  const sub  = r.bs && r.bs !== "0" ? `-${r.bs}` : "";
+  const und  = r.u  === "1" ? "지하 " : "";
+  return [r.s, r.g, r.e, r.r, `${und}${r.b}${sub}`].filter(Boolean).join(" ");
+}
+function lotAddr(r) {
+  const sub  = r.ls && r.ls !== "0" ? `-${r.ls}` : "";
+  const mt   = r.m  === "1" ? "산" : "";
+  return [r.s, r.g, r.e, r.d, r.ri, `${mt}${r.l}${sub}`].filter(Boolean).join(" ");
+}
+
+/* ── load province data ── */
+async function loadSido(sido) {
+  if (loadedSido === sido) { queryEl.focus(); return; }
+  statusEl.textContent = `${sido} 데이터 로딩 중…`;
+  queryEl.disabled = true;
+  flexIdx = null; records = []; resultsEl.innerHTML = "";
+
+  try {
+    const url = `${BASE}/${encodeURIComponent(sido)}.json.gz`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} — ${url}`);
+    const buf  = await res.arrayBuffer();
+    const text = pako.inflate(new Uint8Array(buf), { to: "string" });
+    records = JSON.parse(text);
+
+    flexIdx = new FlexSearch.Document({
+      tokenize: "forward",
+      document: {
+        id: "id",
+        index: [
+          { field: "r"  },   // 도로명
+          { field: "d"  },   // 법정동명
+          { field: "h"  },   // 행정동명
+          { field: "g"  },   // 시군구
+          { field: "n"  },   // 건물명
+          { field: "z"  },   // 우편번호
+        ],
+      },
+    });
+
+    records.forEach((rec, i) => flexIdx.add({ id: i, ...rec }));
+
+    loadedSido = sido;
+    queryEl.disabled = false;
+    queryEl.focus();
+    statusEl.textContent = `${records.length.toLocaleString()}개 주소 로드 완료. 검색어를 입력하세요.`;
+  } catch (e) {
+    statusEl.textContent = `오류: ${e.message}`;
+    console.error(e);
+  }
+}
+
+/* ── search ── */
+function doSearch(q) {
+  if (!flexIdx) return;
+  q = q.trim();
+  if (!q) {
+    resultsEl.innerHTML = "";
+    statusEl.textContent = `${records.length.toLocaleString()}개 주소 로드 완료.`;
+    return;
+  }
+
+  const raw = flexIdx.search(q, { limit: 300, enrich: false });
+  const ids  = new Set();
+  raw.forEach(r => r.result.forEach(id => ids.add(id)));
+  const hits = [...ids];
+
+  if (!hits.length) {
+    resultsEl.innerHTML = `<li class="empty">검색 결과가 없습니다.<br><small>"${q}"</small></li>`;
+    statusEl.textContent = "결과 없음.";
+    return;
+  }
+
+  statusEl.textContent = `${hits.length.toLocaleString()}개 결과${hits.length > 100 ? " (상위 100개 표시)" : ""}.`;
+  resultsEl.innerHTML = hits.slice(0, 100).map(i => {
+    const r = records[i];
+    const bldname = r.n ? `<div class="bldname">🏢 ${r.n}</div>` : "";
+    return `<li onclick="copyZip(this,'${r.z}')">
+      <div class="zip">${r.z}</div>
+      <div class="road"><span class="chip">도로명</span>${roadAddr(r)}</div>
+      <div class="lot"><span class="chip">지번</span>${lotAddr(r)}</div>
+      ${bldname}
+      <span class="toast">복사됨!</span>
+    </li>`;
+  }).join("");
+}
+
+/* ── copy zip on click ── */
+function copyZip(el, zip) {
+  navigator.clipboard.writeText(zip).then(() => {
+    const t = el.querySelector(".toast");
+    t.classList.add("show");
+    setTimeout(() => t.classList.remove("show"), 1200);
+  });
+}
+
+sidoEl.addEventListener("change", e => { if (e.target.value) loadSido(e.target.value); });
+queryEl.addEventListener("input",  e => {
+  clearTimeout(timer);
+  timer = setTimeout(() => doSearch(e.target.value), 180);
+});
+</script>
+</body>
+</html>
