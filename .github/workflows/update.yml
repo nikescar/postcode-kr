@@ -40,7 +40,7 @@ jobs:
         if: steps.fetch.outputs.changed == 'true'
         run: |
           TAG="v$(cat .last_version)"
-          gh release create "$TAG" data/*.json.gz \
+          gh release create "$TAG" data/*.json.gz release.zip \
             --title "Korean Postcode DB $TAG" \
             --notes "Automated weekly update of Korean postcode data from Korea Post (우정사업본부)."
         env:
