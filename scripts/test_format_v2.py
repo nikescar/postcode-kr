@@ -37,7 +37,7 @@ def test_encode_returns_v2_schema():
     assert "sido" in v2, "missing sido"
     assert "meta" in v2, "missing meta"
     assert "rows" in v2, "missing rows"
-    for key in ("g", "e", "r", "d", "ri", "h"):
+    for key in ("z", "g", "e", "r", "d", "ri", "h"):
         assert key in v2["meta"], f"meta missing '{key}'"
 
 def test_no_data_loss():
@@ -85,6 +85,8 @@ def test_lookup_tables_resolve_correctly():
     v2 = format_v2.encode(SAMPLE_V1)
     meta = v2["meta"]
     for i, (row, orig) in enumerate(zip(v2["rows"], SAMPLE_V1)):
+        assert meta["z"][row["z"]] == orig["z"], \
+            f"row {i}: meta.z[{row['z']}] != {orig['z']!r}"
         assert meta["r"][row["r"]] == orig["r"], \
             f"row {i}: meta.r[{row['r']}] != {orig['r']!r}"
         assert meta["d"][row["d"]] == orig["d"], \
@@ -103,10 +105,14 @@ def test_bs_ls_are_integers_when_present():
     r2 = v2["rows"][2]
     assert isinstance(r2["bs"], int), f"bs should be int, got {type(r2['bs'])}"
 
-def test_z_is_string():
+def test_z_is_lookup_index():
     v2 = format_v2.encode(SAMPLE_V1)
     for i, row in enumerate(v2["rows"]):
-        assert isinstance(row["z"], str), f"row {i} z should be str (preserve leading zeros)"
+        assert isinstance(row["z"], int), f"row {i} z should be int (lookup index), got {type(row['z'])}"
+    # meta.z entries must be strings preserving leading zeros
+    for entry in v2["meta"]["z"]:
+        assert isinstance(entry, str) and len(entry) == 5, \
+            f"meta.z entry {entry!r} should be 5-char string"
 
 def test_sido_in_header_not_rows():
     v2 = format_v2.encode(SAMPLE_V1)
@@ -152,7 +158,7 @@ def test_meta_lists_sorted():
         assert lst[0] == "", f"meta.{key}[0] should be '' (default)"
         assert lst[1:] == sorted(lst[1:]), f"meta.{key}[1:] not sorted"
     # non-nullable fields: fully sorted, no forced ""
-    for key in ("r", "d", "h"):
+    for key in ("z", "r", "d", "h"):
         lst = v2["meta"][key]
         assert lst == sorted(lst), f"meta.{key} not sorted"
 
@@ -168,7 +174,7 @@ if __name__ == "__main__":
         test_lookup_tables_resolve_correctly,
         test_b_l_are_integers,
         test_bs_ls_are_integers_when_present,
-        test_z_is_string,
+        test_z_is_lookup_index,
         test_sido_in_header_not_rows,
         test_raw_json_at_least_50pct_smaller,
         test_gzip_size_smaller_on_real_data,

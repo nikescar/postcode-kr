@@ -128,7 +128,7 @@ function lotAddr(r) {
 function expandV2(data) {
   const { sido, meta, rows } = data;
   return rows.map(row => ({
-    z:  row.z,
+    z:  meta.z[row.z],
     s:  sido,
     g:  meta.g[row.g ?? 0],
     e:  meta.e[row.e ?? 0],
