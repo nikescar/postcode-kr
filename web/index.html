@@ -124,6 +124,28 @@ function lotAddr(r) {
   return [r.s, r.g, r.e, r.d, r.ri, `${mt}${r.l}${sub}`].filter(Boolean).join(" ");
 }
 
+/* ── v2 expander ── */
+function expandV2(data) {
+  const { sido, meta, rows } = data;
+  return rows.map(row => ({
+    z:  row.z,
+    s:  sido,
+    g:  meta.g[row.g ?? 0],
+    e:  meta.e[row.e ?? 0],
+    r:  meta.r[row.r],
+    u:  String(row.u ?? 0),
+    b:  String(row.b),
+    bs: String(row.bs ?? 0),
+    n:  row.n ?? "",
+    d:  meta.d[row.d],
+    ri: meta.ri[row.ri ?? 0],
+    h:  meta.h[row.h],
+    m:  String(row.m ?? 0),
+    l:  String(row.l),
+    ls: String(row.ls ?? 0),
+  }));
+}
+
 /* ── load province data ── */
 async function loadSido(sido) {
   if (loadedSido === sido) { queryEl.focus(); return; }
@@ -137,7 +159,8 @@ async function loadSido(sido) {
     if (!res.ok) throw new Error(`HTTP ${res.status} — ${url}`);
     const buf  = await res.arrayBuffer();
     const text = pako.inflate(new Uint8Array(buf), { to: "string" });
-    records = JSON.parse(text);
+    const data = JSON.parse(text);
+    records = data.v === 2 ? expandV2(data) : data;
 
     flexIdx = new FlexSearch.Document({
       tokenize: "forward",

@@ -14,6 +14,9 @@ from io import BytesIO
 from pathlib import Path
 
 import requests
+import format_v2
+
+sys.path.insert(0, str(Path(__file__).parent))
 
 ROOT = Path(__file__).parent.parent
 DATA_DIR = ROOT / "data"
@@ -118,8 +121,9 @@ def convert_txt_to_json_gz(txt_path: Path, out_path: Path):
             if len(row) < 24:
                 continue
             records.append({k: row[i] for i, k in zip(IDXS, KEYS)})
+    v2 = format_v2.encode(records)
     with gzip.open(out_path, "wt", encoding="utf-8") as f:
-        json.dump(records, f, ensure_ascii=False, separators=(",", ":"))
+        json.dump(v2, f, ensure_ascii=False, separators=(",", ":"))
     raw = txt_path.stat().st_size
     gz = out_path.stat().st_size
     print(f"  {txt_path.name}: {raw // 1024 // 1024}MB → {gz // 1024}KB ({gz * 100 // raw}%)")
