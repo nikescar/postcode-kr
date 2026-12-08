@@ -48,8 +48,10 @@ jobs:
           cp data/*.json.gz data/manifest.json release.zip /tmp/rel/
           cd /tmp/rel
           git add *.json.gz manifest.json release.zip
-          git commit -m "data: v$VERSION"
-          git push origin release
+          TREE=$(git write-tree)
+          COMMIT=$(echo "data: v$VERSION" | git commit-tree "$TREE")
+          git update-ref refs/heads/release "$COMMIT"
+          git push origin release --force
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
