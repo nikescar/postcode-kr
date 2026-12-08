@@ -4,6 +4,8 @@
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT"></a>
   <a href="scripts/update.py"><img src="https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54" alt="Python"></a>
   <a href="web/index.html"><img src="https://img.shields.io/badge/javascript-%23323330.svg?style=for-the-badge&logo=javascript&logoColor=%23F7DF1E" alt="JavaScript"></a>
+  <a href="packages/react"><img src="https://img.shields.io/badge/react-%2320232a.svg?style=for-the-badge&logo=react&logoColor=%2361DAFB" alt="React"></a>
+  <a href="packages/vue"><img src="https://img.shields.io/badge/vuejs-%2335495e.svg?style=for-the-badge&logo=vuedotjs&logoColor=%234FC08D" alt="Vue.js"></a>
   <a href=".github/workflows/update.yml"><img src="https://img.shields.io/badge/github%20actions-%232671E5.svg?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions"></a>
   <a href="https://cdn.jsdelivr.net/gh/nikescar/postcode-kr@release/manifest.json"><img src="https://img.shields.io/badge/jsDelivr-%23FF5627.svg?style=for-the-badge&logo=jsdelivr&logoColor=white" alt="jsDelivr"></a>
 </p>
@@ -16,6 +18,7 @@
 <tr><td><b>매주 자동 갱신</b></td><td>GitHub Actions가 매주 월요일 우정사업본부 고시를 감지하고, 변경 시 데이터를 자동으로 재생성·배포합니다.</td></tr>
 <tr><td><b>압축 포맷 v2</b></td><td>lookup table + sparse rows 구조로 원본 CSV 대비 90% 이상 압축됩니다. <code>sigungu</code>가 헤더로 승격되어 각 행의 중복 필드를 제거합니다.</td></tr>
 <tr><td><b>우편번호 복사</b></td><td>결과 항목을 클릭하면 우편번호가 클립보드에 복사됩니다.</td></tr>
+<tr><td><b>React / Vue 패키지</b></td><td><code>@postcode-kr/react</code>, <code>@postcode-kr/vue</code> 패키지로 기존 프로젝트에 쉽게 통합합니다.</td></tr>
 </table>
 
 ---
@@ -39,8 +42,6 @@
 ---
 
 ## 스크린샷
-
-<!-- TODO: 브라우저에서 web/index.html 실행 후 스크린샷 삽입 -->
 
 ![스크린샷](https://raw.githubusercontent.com/nikescar/postcode-kr/main/web/screenshot.png)
 
@@ -86,6 +87,72 @@ python3 scripts/update.py
 
 # 브라우저로 열기
 open web/index.html
+```
+
+---
+
+## 패키지 (npm)
+
+React 19 또는 Vue 3 프로젝트에서 `@postcode-kr/*` 패키지를 사용하면 jsDelivr CDN을 통해 우편번호를 검색하는 컴포넌트를 쉽게 통합할 수 있습니다.
+
+### 설치
+
+```bash
+# React
+npm install @postcode-kr/react @postcode-kr/core
+
+# Vue
+npm install @postcode-kr/vue @postcode-kr/core
+```
+
+### React 19
+
+```tsx
+import { PostcodeSearch } from "@postcode-kr/react";
+import type { PostcodeRecord } from "@postcode-kr/core";
+
+function App() {
+  const handleSelect = (record: PostcodeRecord) => {
+    console.log(record.z, record.s, record.g);
+  };
+
+  return <PostcodeSearch onSelect={handleSelect} />;
+}
+```
+
+### Vue 3
+
+```vue
+<template>
+  <PostcodeSearch :on-select="handleSelect" />
+</template>
+
+<script setup lang="ts">
+import { PostcodeSearch } from "@postcode-kr/vue";
+import type { PostcodeRecord } from "@postcode-kr/core";
+
+function handleSelect(record: PostcodeRecord) {
+  console.log(record.z, record.s, record.g);
+}
+</script>
+```
+
+### Props
+
+| Prop | 타입 | 기본값 | 설명 |
+|------|------|--------|------|
+| `repo` | `string` | `"nikescar/postcode-kr"` | jsDelivr CDN 소스 저장소 |
+| `onSelect` | `(record: PostcodeRecord) => void` | — | 항목 클릭 시 호출되는 콜백 |
+| `className` | `string` | — | 컨테이너 CSS 클래스 (React only) |
+
+### 패키지 구조
+
+```
+packages/
+├── core/     # @postcode-kr/core  — 타입, 데이터 fetch, format v2 디코더, FlexSearch 래퍼
+├── react/    # @postcode-kr/react — React 19 컴포넌트 + usePostcodeSearch 훅
+├── vue/      # @postcode-kr/vue   — Vue 3 SFC + usePostcodeSearch 컴포저블
+└── example/  # 양쪽을 나란히 보여주는 Vite 데모 앱
 ```
 
 ---
