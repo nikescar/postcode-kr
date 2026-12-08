@@ -36,13 +36,20 @@ jobs:
         if: steps.fetch.outputs.changed == 'true'
         run: python3 scripts/build_release.py
 
-      - name: Create GitHub release
+      - name: Push data to release branch
         if: steps.fetch.outputs.changed == 'true'
         run: |
-          TAG="v$(cat .last_version)"
-          gh release create "$TAG" data/*.json.gz release.zip \
-            --title "Korean Postcode DB $TAG" \
-            --notes "Automated weekly update of Korean postcode data from Korea Post (우정사업본부)."
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          VERSION=$(cat .last_version)
+          git fetch origin release:release 2>/dev/null || \
+            git branch release "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 'init release branch')"
+          git worktree add /tmp/rel release
+          cp data/*.json.gz release.zip /tmp/rel/
+          cd /tmp/rel
+          git add *.json.gz release.zip
+          git commit -m "data: v$VERSION"
+          git push origin release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
