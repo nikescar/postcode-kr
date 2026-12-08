@@ -38,7 +38,6 @@ DETECT_POST_DATA = {
     "searchEDate": "",
     "searchEDate_submit": "",
     "search": "우편번호",
-    "CSRFToken": "9206d602-c6c8-48af-8a13-44cf8c98e929",
 }
 
 # Keep cols (0-based): zip, sido, sigungu, eupmyeon, road, underground,
@@ -92,12 +91,21 @@ def stored_hash() -> str:
     return ""
 
 def detect_change_via_page() -> tuple[str | None, bool]:
-    """POST to the bulletin board search endpoint, extract stable post list
-    (dates + titles), and hash only that. Returns (sig, changed).
-    Falls back to (None, True) on error."""
+    """GET to extract CSRFToken, then POST to bulletin board search endpoint.
+    Extracts stable post list (dates + titles) and hashes it.
+    Returns (sig, changed). Falls back to (None, True) on error."""
     import re
     try:
-        r = requests.post(DETECT_URL, data=DETECT_POST_DATA, headers=DETECT_HEADERS, timeout=20)
+        session = requests.Session()
+        session.headers.update(DETECT_HEADERS)
+        get_r = session.get(DETECT_URL, timeout=20)
+        get_r.raise_for_status()
+        m = re.search(r'name="CSRFToken"[^>]*value="([^"]+)"', get_r.text)
+        if not m:
+            m = re.search(r'value="([^"]+)"[^>]*name="CSRFToken"', get_r.text)
+        token = m.group(1) if m else ""
+        post_data = {**DETECT_POST_DATA, "CSRFToken": token}
+        r = session.post(DETECT_URL, data=post_data, timeout=20)
         r.raise_for_status()
         html = r.text
         # Extract post dates (YYYY-MM-DD) and 고시 notice numbers — both are stable
