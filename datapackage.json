@@ -1,0 +1,174 @@
+{
+  "name": "postcode-kr",
+  "title": "Korea Postal Code Database",
+  "description": "Korean road-address (도로명) and lot-address (지번) postal code data, reformatted from the Korea Post (우정사업본부) source CSV. Sharded into per-sigungu gzip-compressed JSON files using a lookup-table sparse-row encoding (format v2). Updated weekly via GitHub Actions.",
+  "version": "2.0.0",
+  "licenses": [
+    {
+      "name": "Korea Post Terms of Use",
+      "title": "Korea Post (우정사업본부) Data Terms of Use",
+      "path": "https://www.epost.go.kr/"
+    },
+    {
+      "name": "MIT",
+      "title": "MIT License (project code and tooling)",
+      "path": "LICENSE-MIT"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Korea Post Zipcode Database (우정사업본부 우편번호 DB)",
+      "path": "https://www.epost.go.kr/search/areacd/zipcode_DB.zip"
+    }
+  ],
+  "contributors": [
+    {
+      "title": "postcode-kr contributors",
+      "path": "https://github.com/nikescar/postcode-kr"
+    }
+  ],
+  "keywords": [
+    "korea",
+    "postcode",
+    "zipcode",
+    "우편번호",
+    "도로명주소",
+    "address"
+  ],
+  "resources": [
+    {
+      "name": "manifest",
+      "title": "Sido–Sigungu Index",
+      "description": "Maps each sido (province) slug to its list of sigungu (city/county/district) names. Use this to discover available data files before fetching them.",
+      "path": "data/manifest.json",
+      "mediatype": "application/json",
+      "encoding": "utf-8",
+      "schema": {
+        "fields": [
+          {
+            "name": "sido_slug",
+            "type": "string",
+            "description": "URL-safe ASCII slug for the province (e.g. 'seoul', 'busan', 'gyeonggi'). Used as the prefix in data file names."
+          },
+          {
+            "name": "sigungu_list",
+            "type": "array",
+            "arrayItem": { "type": "string" },
+            "description": "Korean names of the city/county/district units within this sido (e.g. '강남구', '수원시 권선구'). Each entry corresponds to one data file: data/{sido_slug}_{sigungu}.json.gz"
+          }
+        ]
+      }
+    },
+    {
+      "name": "postcode-records",
+      "title": "Per-Sigungu Postal Code Records",
+      "description": "Postal code records sharded by sigungu. Each file is a gzip-compressed JSON object encoded in format v2 (lookup-table + sparse int rows). Decode with scripts/format_v2.py::decode() to obtain flat records matching the schema below. File naming: data/{sido_slug}_{sigungu}.json.gz (e.g. data/seoul_강남구.json.gz). Fetch the manifest resource first to enumerate all 257 files.",
+      "path": "data/seoul_강남구.json.gz",
+      "mediatype": "application/gzip",
+      "encoding": "utf-8",
+      "format": "json-gz-v2",
+      "schema": {
+        "description": "Schema of each flat record returned by format_v2.decode(). All values are strings.",
+        "fields": [
+          {
+            "name": "z",
+            "title": "Zipcode (우편번호)",
+            "type": "string",
+            "constraints": { "pattern": "^[0-9]{5}$" },
+            "description": "5-digit Korean postal code."
+          },
+          {
+            "name": "s",
+            "title": "Sido (시도)",
+            "type": "string",
+            "description": "Province or metropolitan city name in Korean (e.g. '서울특별시', '경기도')."
+          },
+          {
+            "name": "g",
+            "title": "Sigungu (시군구)",
+            "type": "string",
+            "description": "City, county, or district name in Korean (e.g. '강남구'). Hoisted from rows to the file header in sharded files."
+          },
+          {
+            "name": "e",
+            "title": "Eupmyeon (읍면)",
+            "type": "string",
+            "description": "Town or township name. Empty string when not applicable."
+          },
+          {
+            "name": "r",
+            "title": "Road name (도로명)",
+            "type": "string",
+            "description": "Official road name used in the road-address system."
+          },
+          {
+            "name": "u",
+            "title": "Underground flag (지하여부)",
+            "type": "string",
+            "constraints": { "enum": ["0", "1"] },
+            "description": "'0' = ground level, '1' = underground."
+          },
+          {
+            "name": "b",
+            "title": "Building main number (건물본번)",
+            "type": "string",
+            "constraints": { "pattern": "^[0-9]+$" },
+            "description": "Main building sequence number on the road."
+          },
+          {
+            "name": "bs",
+            "title": "Building sub-number (건물부번)",
+            "type": "string",
+            "constraints": { "pattern": "^[0-9]+$" },
+            "description": "Sub-number for hyphenated building addresses. '0' when absent."
+          },
+          {
+            "name": "n",
+            "title": "Building name (건물명)",
+            "type": "string",
+            "description": "Official or commonly used building name. Empty string when absent."
+          },
+          {
+            "name": "d",
+            "title": "Dong (동)",
+            "type": "string",
+            "description": "Dong (neighbourhood) name within the sigungu."
+          },
+          {
+            "name": "ri",
+            "title": "Ri (리)",
+            "type": "string",
+            "description": "Ri (village) sub-unit of a dong. Empty string in urban areas."
+          },
+          {
+            "name": "h",
+            "title": "Haengjeong-dong (행정동)",
+            "type": "string",
+            "description": "Administrative dong name used for official government purposes."
+          },
+          {
+            "name": "m",
+            "title": "Mountain flag (산여부)",
+            "type": "string",
+            "constraints": { "enum": ["0", "1"] },
+            "description": "'0' = land lot, '1' = mountain lot (산)."
+          },
+          {
+            "name": "l",
+            "title": "Lot main number (지번본번)",
+            "type": "string",
+            "constraints": { "pattern": "^[0-9]+$" },
+            "description": "Main lot number in the traditional jibun address system."
+          },
+          {
+            "name": "ls",
+            "title": "Lot sub-number (지번부번)",
+            "type": "string",
+            "constraints": { "pattern": "^[0-9]+$" },
+            "description": "Sub-lot number for hyphenated jibun addresses. '0' when absent."
+          }
+        ]
+      }
+    }
+  ]
+}
