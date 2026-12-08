@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import zipfile
+from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
 
@@ -112,42 +113,57 @@ def download_zip() -> bytes:
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
-def convert_txt_to_json_gz(txt_path: Path, out_path: Path):
+def _parse_records(zf: zipfile.ZipFile, name: str) -> tuple[str, list[dict]]:
+    stem = Path(name).stem
+    # Zip was likely created on Windows with CP949 filenames;
+    # Python's zipfile decodes them as CP437 when UTF-8 flag is unset.
+    try:
+        stem = stem.encode("cp437").decode("cp949")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    slug = SIDO_SLUG.get(stem, stem)
+    with zf.open(name) as src:
+        content = src.read().decode("utf-8-sig")
     records = []
-    with open(txt_path, encoding="utf-8-sig") as f:
-        reader = csv.reader(f, delimiter="|")
-        next(reader)  # skip header
-        for row in reader:
-            if len(row) < 24:
-                continue
-            records.append({k: row[i] for i, k in zip(IDXS, KEYS)})
-    v2 = format_v2.encode(records)
-    with gzip.open(out_path, "wt", encoding="utf-8") as f:
-        json.dump(v2, f, ensure_ascii=False, separators=(",", ":"))
-    raw = txt_path.stat().st_size
-    gz = out_path.stat().st_size
-    print(f"  {txt_path.name}: {raw // 1024 // 1024}MB → {gz // 1024}KB ({gz * 100 // raw}%)")
+    reader = csv.reader(content.splitlines(), delimiter="|")
+    next(reader)  # skip header
+    for row in reader:
+        if len(row) < 24:
+            continue
+        records.append({k: row[i] for i, k in zip(IDXS, KEYS)})
+    return slug, records
 
 def process_zip(data: bytes):
     DATA_DIR.mkdir(exist_ok=True)
+    manifest: dict[str, list[str]] = {}
+
     with zipfile.ZipFile(BytesIO(data)) as zf:
         txt_names = [n for n in zf.namelist() if n.endswith(".txt")]
         print(f"Found {len(txt_names)} province files")
         for name in txt_names:
-            stem = Path(name).stem
-            # Zip was likely created on Windows with CP949 filenames;
-            # Python's zipfile decodes them as CP437 when UTF-8 flag is unset.
-            try:
-                stem = stem.encode("cp437").decode("cp949")
-            except (UnicodeEncodeError, UnicodeDecodeError):
-                pass  # already valid UTF-8 name
-            slug = SIDO_SLUG.get(stem, stem)
-            out = DATA_DIR / f"{slug}.json.gz"
-            with zf.open(name) as src:
-                tmp = DATA_DIR / f"_tmp_{slug}.txt"
-                tmp.write_bytes(src.read())
-            convert_txt_to_json_gz(tmp, out)
-            tmp.unlink()
+            slug, records = _parse_records(zf, name)
+
+            by_sg: dict[str, list] = defaultdict(list)
+            for rec in records:
+                by_sg[rec["g"] or "기타"].append(rec)
+
+            sigungu_list = sorted(by_sg.keys())
+            manifest[slug] = sigungu_list
+            total_gz = 0
+            for sg, recs in by_sg.items():
+                v2 = format_v2.encode(recs, sigungu=sg)
+                out = DATA_DIR / f"{slug}_{sg}.json.gz"
+                with gzip.open(out, "wt", encoding="utf-8") as f:
+                    json.dump(v2, f, ensure_ascii=False, separators=(",", ":"))
+                total_gz += out.stat().st_size
+            print(f"  {slug}: {len(sigungu_list)} sigungu, {total_gz // 1024}KB total")
+
+    manifest_path = DATA_DIR / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    print(f"manifest.json: {len(manifest)} sido, {sum(len(v) for v in manifest.values())} sigungu")
 
 def main():
     force = os.environ.get("FORCE", "false").lower() == "true"

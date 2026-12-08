@@ -47,10 +47,13 @@ def build_release_zip(flexsearch_js: bytes, pako_js: bytes):
     html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
     local_html = localize_html(html)
 
+    manifest = DATA_DIR / "manifest.json"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as zf:
         zf.writestr("index.html", local_html)
         zf.writestr("flexsearch.bundle.min.js", flexsearch_js)
         zf.writestr("pako.min.js", pako_js)
+        if manifest.exists():
+            zf.write(manifest, "data/manifest.json")
         for f in files:
             zf.write(f, f"data/{f.name}")
 

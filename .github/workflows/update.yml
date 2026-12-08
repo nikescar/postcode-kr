@@ -45,9 +45,9 @@ jobs:
           git fetch origin release:release 2>/dev/null || \
             git branch release "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 'init release branch')"
           git worktree add /tmp/rel release
-          cp data/*.json.gz release.zip /tmp/rel/
+          cp data/*.json.gz data/manifest.json release.zip /tmp/rel/
           cd /tmp/rel
-          git add *.json.gz release.zip
+          git add *.json.gz manifest.json release.zip
           git commit -m "data: v$VERSION"
           git push origin release
         env:

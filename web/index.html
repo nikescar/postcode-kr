@@ -82,9 +82,12 @@
       <option value="chungnam">충청남도</option>
       <option value="chungbuk">충청북도</option>
     </select>
+    <select id="sigungu" disabled>
+      <option value="">시/군/구 선택</option>
+    </select>
     <input type="search" id="query" placeholder="도로명, 동명, 건물명, 우편번호 입력..." disabled>
   </div>
-  <div id="status">시/도를 먼저 선택하세요.</div>
+  <div id="status">시/도 → 시/군/구를 선택하세요.</div>
 </div>
 
 <ul id="results"></ul>
@@ -99,38 +102,45 @@ const DB_VERSION = "20261208";
 const REPO = "nikescar/postcode-kr";
 const BASE = `https://cdn.jsdelivr.net/gh/${REPO}@release`;
 
-const sidoEl   = document.getElementById("sido");
-const queryEl  = document.getElementById("query");
-const statusEl = document.getElementById("status");
-const resultsEl= document.getElementById("results");
-const verEl    = document.getElementById("db-ver");
+const sidoEl    = document.getElementById("sido");
+const sigunguEl = document.getElementById("sigungu");
+const queryEl   = document.getElementById("query");
+const statusEl  = document.getElementById("status");
+const resultsEl = document.getElementById("results");
+const verEl     = document.getElementById("db-ver");
 
 if (DB_VERSION !== "unknown") verEl.textContent = `DB ${DB_VERSION}`;
 
-let flexIdx    = null;
-let records    = [];
-let loadedSido = null;
-let timer      = null;
+let flexIdx   = null;
+let records   = [];
+let loadedKey = null;
+let timer     = null;
+let manifest  = null;
+
+fetch(`${BASE}/manifest.json`)
+  .then(r => r.json())
+  .then(m => { manifest = m; })
+  .catch(() => { statusEl.textContent = "매니페스트 로드 실패."; });
 
 /* ── address formatters ── */
 function roadAddr(r) {
-  const sub  = r.bs && r.bs !== "0" ? `-${r.bs}` : "";
-  const und  = r.u  === "1" ? "지하 " : "";
+  const sub = r.bs && r.bs !== "0" ? `-${r.bs}` : "";
+  const und = r.u  === "1" ? "지하 " : "";
   return [r.s, r.g, r.e, r.r, `${und}${r.b}${sub}`].filter(Boolean).join(" ");
 }
 function lotAddr(r) {
-  const sub  = r.ls && r.ls !== "0" ? `-${r.ls}` : "";
-  const mt   = r.m  === "1" ? "산" : "";
+  const sub = r.ls && r.ls !== "0" ? `-${r.ls}` : "";
+  const mt  = r.m  === "1" ? "산" : "";
   return [r.s, r.g, r.e, r.d, r.ri, `${mt}${r.l}${sub}`].filter(Boolean).join(" ");
 }
 
 /* ── v2 expander ── */
 function expandV2(data) {
-  const { sido, meta, rows } = data;
+  const { sido, sigungu, meta, rows } = data;
   return rows.map(row => ({
     z:  meta.z[row.z],
     s:  sido,
-    g:  meta.g[row.g ?? 0],
+    g:  sigungu ?? meta.g?.[row.g ?? 0] ?? "",
     e:  meta.e[row.e ?? 0],
     r:  meta.r[row.r],
     u:  String(row.u ?? 0),
@@ -146,15 +156,16 @@ function expandV2(data) {
   }));
 }
 
-/* ── load province data ── */
-async function loadSido(sido) {
-  if (loadedSido === sido) { queryEl.focus(); return; }
-  statusEl.textContent = `${sido} 데이터 로딩 중…`;
+/* ── load sigungu data ── */
+async function loadData(sido, sigungu) {
+  const key = `${sido}_${sigungu}`;
+  if (loadedKey === key) { queryEl.focus(); return; }
+  statusEl.textContent = `${sigungu} 데이터 로딩 중…`;
   queryEl.disabled = true;
   flexIdx = null; records = []; resultsEl.innerHTML = "";
 
   try {
-    const url = `${BASE}/${encodeURIComponent(sido)}.json.gz`;
+    const url = `${BASE}/${sido}_${encodeURIComponent(sigungu)}.json.gz`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status} — ${url}`);
     const buf  = await res.arrayBuffer();
@@ -164,15 +175,11 @@ async function loadSido(sido) {
 
     flexIdx = new FlexSearch.Document({
       tokenize: "forward",
-      document: {
-        id: "id",
-        field: ["r", "d", "h", "g", "n", "z"],
-      },
+      document: { id: "id", field: ["r", "d", "h", "g", "n", "z"] },
     });
-
     records.forEach((rec, i) => flexIdx.add({ id: i, ...rec }));
 
-    loadedSido = sido;
+    loadedKey = key;
     queryEl.disabled = false;
     queryEl.focus();
     statusEl.textContent = `${records.length.toLocaleString()}개 주소 로드 완료. 검색어를 입력하세요.`;
@@ -226,8 +233,27 @@ function copyZip(el, zip) {
   });
 }
 
-sidoEl.addEventListener("change", e => { if (e.target.value) loadSido(e.target.value); });
-queryEl.addEventListener("input",  e => {
+sidoEl.addEventListener("change", e => {
+  const sido = e.target.value;
+  sigunguEl.innerHTML = '<option value="">시/군/구 선택</option>';
+  sigunguEl.disabled = !sido;
+  queryEl.disabled = true;
+  flexIdx = null; records = []; resultsEl.innerHTML = "";
+  statusEl.textContent = sido ? "시/군/구를 선택하세요." : "시/도 → 시/군/구를 선택하세요.";
+  if (sido && manifest) {
+    (manifest[sido] || []).forEach(sg => {
+      const opt = document.createElement("option");
+      opt.value = sg; opt.textContent = sg;
+      sigunguEl.appendChild(opt);
+    });
+  }
+});
+
+sigunguEl.addEventListener("change", e => {
+  if (sidoEl.value && e.target.value) loadData(sidoEl.value, e.target.value);
+});
+
+queryEl.addEventListener("input", e => {
   clearTimeout(timer);
   timer = setTimeout(() => doSearch(e.target.value), 180);
 });
