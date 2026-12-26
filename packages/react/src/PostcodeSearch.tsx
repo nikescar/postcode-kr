@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { roadAddr, lotAddr, type PostcodeRecord } from "@postcode-kr/core";
+import { roadAddr, lotAddr, type PostcodeRecord } from "@nikescar/postcode-kr-core";
 import { usePostcodeSearch } from "./usePostcodeSearch.js";
 
 const SIDO_OPTIONS = [

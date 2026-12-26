@@ -18,7 +18,7 @@
 <tr><td><b>매주 자동 갱신</b></td><td>GitHub Actions가 매주 월요일 우정사업본부 고시를 감지하고, 변경 시 데이터를 자동으로 재생성·배포합니다.</td></tr>
 <tr><td><b>압축 포맷 v2</b></td><td>lookup table + sparse rows 구조로 원본 CSV 대비 90% 이상 압축됩니다. <code>sigungu</code>가 헤더로 승격되어 각 행의 중복 필드를 제거합니다.</td></tr>
 <tr><td><b>우편번호 복사</b></td><td>결과 항목을 클릭하면 우편번호가 클립보드에 복사됩니다.</td></tr>
-<tr><td><b>React / Vue 패키지</b></td><td><code>@postcode-kr/react</code>, <code>@postcode-kr/vue</code> 패키지로 기존 프로젝트에 쉽게 통합합니다.</td></tr>
+<tr><td><b>React / Vue 패키지</b></td><td><code>@nikescar/postcode-kr-react</code>, <code>@nikescar/postcode-kr-vue</code> 패키지로 기존 프로젝트에 쉽게 통합합니다.</td></tr>
 </table>
 
 ---
@@ -91,25 +91,31 @@ open web/index.html
 
 ---
 
-## 패키지 (npm)
+## 패키지 (GitHub Packages)
 
-React 19 또는 Vue 3 프로젝트에서 `@postcode-kr/*` 패키지를 사용하면 jsDelivr CDN을 통해 우편번호를 검색하는 컴포넌트를 쉽게 통합할 수 있습니다.
+React 19 또는 Vue 3 프로젝트에서 `@nikescar/postcode-kr-*` 패키지를 사용하면 jsDelivr CDN을 통해 우편번호를 검색하는 컴포넌트를 쉽게 통합할 수 있습니다.
 
 ### 설치
 
+`.npmrc`에 GitHub Packages 레지스트리를 설정합니다.
+
+```ini
+@nikescar:registry=https://npm.pkg.github.com
+```
+
 ```bash
 # React
-npm install @postcode-kr/react @postcode-kr/core
+npm install @nikescar/postcode-kr-react @nikescar/postcode-kr-core
 
 # Vue
-npm install @postcode-kr/vue @postcode-kr/core
+npm install @nikescar/postcode-kr-vue @nikescar/postcode-kr-core
 ```
 
 ### React 19
 
 ```tsx
-import { PostcodeSearch } from "@postcode-kr/react";
-import type { PostcodeRecord } from "@postcode-kr/core";
+import { PostcodeSearch } from "@nikescar/postcode-kr-react";
+import type { PostcodeRecord } from "@nikescar/postcode-kr-core";
 
 function App() {
   const handleSelect = (record: PostcodeRecord) => {
@@ -128,8 +134,8 @@ function App() {
 </template>
 
 <script setup lang="ts">
-import { PostcodeSearch } from "@postcode-kr/vue";
-import type { PostcodeRecord } from "@postcode-kr/core";
+import { PostcodeSearch } from "@nikescar/postcode-kr-vue";
+import type { PostcodeRecord } from "@nikescar/postcode-kr-core";
 
 function handleSelect(record: PostcodeRecord) {
   console.log(record.z, record.s, record.g);
@@ -149,9 +155,9 @@ function handleSelect(record: PostcodeRecord) {
 
 ```
 packages/
-├── core/     # @postcode-kr/core  — 타입, 데이터 fetch, format v2 디코더, FlexSearch 래퍼
-├── react/    # @postcode-kr/react — React 19 컴포넌트 + usePostcodeSearch 훅
-├── vue/      # @postcode-kr/vue   — Vue 3 SFC + usePostcodeSearch 컴포저블
+├── core/     # @nikescar/postcode-kr-core  — 타입, 데이터 fetch, format v2 디코더, FlexSearch 래퍼
+├── react/    # @nikescar/postcode-kr-react — React 19 컴포넌트 + usePostcodeSearch 훅
+├── vue/      # @nikescar/postcode-kr-vue   — Vue 3 SFC + usePostcodeSearch 컴포저블
 └── example/  # 양쪽을 나란히 보여주는 Vite 데모 앱
 ```
 

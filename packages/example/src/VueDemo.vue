@@ -10,8 +10,8 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { PostcodeSearch } from "@postcode-kr/vue";
-import type { PostcodeRecord } from "@postcode-kr/core";
+import { PostcodeSearch } from "@nikescar/postcode-kr-vue";
+import type { PostcodeRecord } from "@nikescar/postcode-kr-core";
 
 const selected = ref<PostcodeRecord | null>(null);
 function onSelect(r: PostcodeRecord) { selected.value = r; }

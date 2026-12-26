@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { PostcodeSearch } from "./PostcodeSearch.js";
-import type { PostcodeRecord } from "@postcode-kr/core";
+import type { PostcodeRecord } from "@nikescar/postcode-kr-core";
 
-vi.mock("@postcode-kr/core", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@postcode-kr/core")>();
+vi.mock("@nikescar/postcode-kr-core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@nikescar/postcode-kr-core")>();
   const fakeRecs = [
     { z: "06000", s: "서울특별시", g: "강남구", e: "", r: "테헤란로", u: "0", b: "123", bs: "0", n: "", d: "역삼동", ri: "", h: "역삼1동", m: "0", l: "45", ls: "0" },
     { z: "06001", s: "서울특별시", g: "강남구", e: "", r: "테헤란로", u: "0", b: "124", bs: "0", n: "", d: "역삼동", ri: "", h: "역삼1동", m: "0", l: "46", ls: "0" },
