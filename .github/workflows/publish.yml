@@ -28,6 +28,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          for pkg in packages/postcode-kr-core packages/postcode-kr-react packages/postcode-kr-vue; do
+            node -e "
+              const fs=require('fs'),p='$pkg/package.json',d=JSON.parse(fs.readFileSync(p));
+              d.version='$VERSION';fs.writeFileSync(p,JSON.stringify(d,null,2)+'\n');
+            "
+          done
+
       - name: Build all packages
         run: pnpm -r build
 
