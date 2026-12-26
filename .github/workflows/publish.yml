@@ -33,7 +33,7 @@ jobs:
 
       - name: Publish packages
         run: |
-          for pkg in packages/core packages/react packages/vue; do
+          for pkg in packages/postcode-kr-core packages/postcode-kr-react packages/postcode-kr-vue; do
             (cd "$pkg" && npm publish --access public)
           done
         env:

@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
-      "@nikescar/postcode-kr-core": resolve(__dirname, "../core/src/index.ts"),
+      "@nikescar/postcode-kr-core": resolve(__dirname, "../postcode-kr-core/src/index.ts"),
     },
   },
   test: {

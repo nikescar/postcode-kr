@@ -10,9 +10,9 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      "@nikescar/postcode-kr-core":  resolve(__dirname, "../core/src/index.ts"),
-      "@nikescar/postcode-kr-react": resolve(__dirname, "../react/src/index.ts"),
-      "@nikescar/postcode-kr-vue":   resolve(__dirname, "../vue/src/index.ts"),
+      "@nikescar/postcode-kr-core":  resolve(__dirname, "../postcode-kr-core/src/index.ts"),
+      "@nikescar/postcode-kr-react": resolve(__dirname, "../postcode-kr-react/src/index.ts"),
+      "@nikescar/postcode-kr-vue":   resolve(__dirname, "../postcode-kr-vue/src/index.ts"),
     },
   },
 });

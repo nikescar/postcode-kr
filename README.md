@@ -155,10 +155,10 @@ function handleSelect(record: PostcodeRecord) {
 
 ```
 packages/
-├── core/     # @nikescar/postcode-kr-core  — 타입, 데이터 fetch, format v2 디코더, FlexSearch 래퍼
-├── react/    # @nikescar/postcode-kr-react — React 19 컴포넌트 + usePostcodeSearch 훅
-├── vue/      # @nikescar/postcode-kr-vue   — Vue 3 SFC + usePostcodeSearch 컴포저블
-└── example/  # 양쪽을 나란히 보여주는 Vite 데모 앱
+├── postcode-kr-core/     # @nikescar/postcode-kr-core  — 타입, 데이터 fetch, format v2 디코더, FlexSearch 래퍼
+├── postcode-kr-react/    # @nikescar/postcode-kr-react — React 19 컴포넌트 + usePostcodeSearch 훅
+├── postcode-kr-vue/      # @nikescar/postcode-kr-vue   — Vue 3 SFC + usePostcodeSearch 컴포저블
+└── postcode-kr-example/  # 양쪽을 나란히 보여주는 Vite 데모 앱
 ```
 
 ---
