@@ -122,9 +122,13 @@ def detect_change_via_page() -> tuple[str | None, bool]:
         print(f"Page check failed ({e}), assuming changed.")
         return None, True
 
-def download_zip() -> bytes:
+def download_zip() -> bytes | None:
     print(f"Downloading {DOWNLOAD_URL} ...")
-    r = requests.get(DOWNLOAD_URL, headers=HEADERS, timeout=120, stream=True)
+    try:
+        r = requests.get(DOWNLOAD_URL, headers=HEADERS, timeout=120, stream=True)
+    except requests.exceptions.RequestException as e:
+        print(f"Download failed ({e}), skipping update.")
+        return None
     r.raise_for_status()
     buf = BytesIO()
     total = 0
@@ -206,6 +210,9 @@ def main():
 
     # Full download + SHA256 verification
     raw = download_zip()
+    if raw is None:
+        set_output("changed", "false")
+        return
     new_hash = sha256(raw)
 
     # Fetch page sig now if we skipped the cheap check (force=True or no old_hash)
