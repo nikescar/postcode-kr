@@ -13,3 +13,4 @@ __pycache__/
 /zipcode_DB/
 zipcode_DB.zip
 release.zip
+.claude/

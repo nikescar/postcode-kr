@@ -11,6 +11,14 @@
       "types": "./dist/index.d.ts"
     }
   },
+  "files": ["dist", "README.md", "LICENSE-MIT"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nikescar/postcode-kr.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
