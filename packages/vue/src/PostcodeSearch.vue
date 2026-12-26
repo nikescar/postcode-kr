@@ -43,7 +43,7 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { roadAddr, lotAddr, type PostcodeRecord } from "@postcode-kr/core";
+import { roadAddr, lotAddr, type PostcodeRecord } from "@nikescar/postcode-kr-core";
 import { usePostcodeSearch } from "./usePostcodeSearch.js";
 
 const props = withDefaults(defineProps<{

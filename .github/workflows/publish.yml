@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish to GitHub Packages
 
 on:
   release:
@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  packages: write
 
 jobs:
   publish:
@@ -21,7 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@nikescar'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -29,15 +30,10 @@ jobs:
       - name: Build all packages
         run: pnpm -r build
 
-      - name: Pack packages
-        run: |
-          mkdir -p dist-packs
-          for pkg in packages/core packages/react packages/vue; do
-            (cd "$pkg" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/dist-packs")
-          done
-
       - name: Publish packages
         run: |
-          for tarball in dist-packs/*.tgz; do
-            npm publish "$tarball" --access public
+          for pkg in packages/core packages/react packages/vue; do
+            (cd "$pkg" && npm publish --access public)
           done
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,5 +1,5 @@
 {
-  "name": "@postcode-kr/core",
+  "name": "@nikescar/postcode-kr-core",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,13 +11,18 @@
       "types": "./dist/index.d.ts"
     }
   },
-  "files": ["dist", "README.md", "LICENSE-MIT"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE-MIT"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nikescar/postcode-kr.git"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "registry": "https://npm.pkg.github.com"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

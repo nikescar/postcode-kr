@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { PostcodeSearch } from "@postcode-kr/react";
-import type { PostcodeRecord } from "@postcode-kr/core";
+import { PostcodeSearch } from "@nikescar/postcode-kr-react";
+import type { PostcodeRecord } from "@nikescar/postcode-kr-core";
 
 export default function ReactDemo() {
   const [selected, setSelected] = useState<PostcodeRecord | null>(null);

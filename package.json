@@ -6,8 +6,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "test:run": "pnpm --filter @postcode-kr/core --filter @postcode-kr/react --filter @postcode-kr/vue exec vitest run",
-    "dev:example": "pnpm --filter @postcode-kr/example dev"
+    "test:run": "pnpm --filter @nikescar/postcode-kr-core --filter @nikescar/postcode-kr-react --filter @nikescar/postcode-kr-vue exec vitest run",
+    "dev:example": "pnpm --filter @nikescar/postcode-kr-example dev"
   },
   "devDependencies": {
     "typescript": "^5.5.0",

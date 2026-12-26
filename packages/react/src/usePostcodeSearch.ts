@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import {
   fetchManifest, fetchSigungu, SearchIndex,
   type Manifest, type PostcodeRecord,
-} from "@postcode-kr/core";
+} from "@nikescar/postcode-kr-core";
 
 interface State {
   manifest: Manifest | null;

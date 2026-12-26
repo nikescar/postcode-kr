@@ -2,7 +2,7 @@ import { ref, computed, onMounted } from "vue";
 import {
   fetchManifest, fetchSigungu, SearchIndex,
   type Manifest, type PostcodeRecord,
-} from "@postcode-kr/core";
+} from "@nikescar/postcode-kr-core";
 
 export function usePostcodeSearch(repo: string) {
   const manifest = ref<Manifest | null>(null);
